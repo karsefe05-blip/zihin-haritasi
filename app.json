@@ -1,13 +1,13 @@
 {
   "expo": {
-    "name": "zihin-haritasi",
+    "name": "Zihin Haritası",
     "slug": "zihin-haritasi",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": false
     },
     "android": {
       "adaptiveIcon": {
@@ -20,6 +20,11 @@
     },
     "web": {
       "favicon": "./assets/favicon.png"
-    }
+    },
+    "plugins": [
+      "expo-sqlite",
+      "expo-router"
+    ],
+    "scheme": "zihinharitasi"
   }
 }
