@@ -1,17 +1,33 @@
+import DateTimePicker from '@react-native-community/datetimepicker';
 import { useEffect, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { DAY_NAMES, formatLong, fromKey, weekdayIndex } from '../lib/dates';
 import { colors } from '../lib/theme';
 import type { MapNode, Repeat, Task } from '../lib/types';
 
 type Props = {
   visible: boolean;
+  /** Yeni görevin günü. Düzenlemede görevin kendi startDate'i kullanılır. */
   date: string;
   nodes: MapNode[];
   initialNodeId?: number | null;
+  /** Verilirse ekran düzenleme modunda açılır. */
+  task?: Task | null;
   onClose: () => void;
-  onSave: (task: Omit<Task, 'id'>) => void;
+  onSave: (task: Omit<Task, 'id'> & { id?: number }) => void;
+  onDelete?: (taskId: number) => void;
 };
+
+function timeToDate(hhmm: string): Date {
+  const [h, m] = hhmm.split(':').map(Number);
+  const d = new Date();
+  d.setHours(h, m, 0, 0);
+  return d;
+}
+
+function dateToTime(d: Date): string {
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
 
 const REPEATS: { value: Repeat; label: string }[] = [
   { value: 'none', label: 'Tek sefer' },
@@ -19,24 +35,42 @@ const REPEATS: { value: Repeat; label: string }[] = [
   { value: 'weekly', label: 'Haftalık' },
 ];
 
-export function AddTaskModal({ visible, date, nodes, initialNodeId = null, onClose, onSave }: Props) {
+export function TaskModal({ visible, date, nodes, initialNodeId = null, task = null, onClose, onSave, onDelete }: Props) {
   const [title, setTitle] = useState('');
   const [repeat, setRepeat] = useState<Repeat>('none');
   const [weekdays, setWeekdays] = useState(0);
   const [nodeId, setNodeId] = useState<number | null>(initialNodeId);
+  const [remindAt, setRemindAt] = useState<string | null>(null);
+  const startDate = task?.startDate ?? date;
 
   useEffect(() => {
     if (!visible) return;
-    setTitle('');
-    setRepeat('none');
-    setWeekdays(1 << weekdayIndex(fromKey(date)));
-    setNodeId(initialNodeId);
-  }, [visible, date, initialNodeId]);
+    setTitle(task?.title ?? '');
+    setRepeat(task?.repeat ?? 'none');
+    setWeekdays(task && task.repeat === 'weekly' ? task.weekdays : 1 << weekdayIndex(fromKey(startDate)));
+    setNodeId(task ? task.nodeId : initialNodeId);
+    setRemindAt(task?.remindAt ?? null);
+  }, [visible, task, startDate, initialNodeId]);
 
   const canSave = title.trim().length > 0 && (repeat !== 'weekly' || weekdays !== 0);
   const save = () => {
     if (!canSave) return;
-    onSave({ title: title.trim(), nodeId, startDate: date, repeat, weekdays: repeat === 'weekly' ? weekdays : 0 });
+    onSave({
+      id: task?.id,
+      title: title.trim(),
+      nodeId,
+      startDate,
+      repeat,
+      weekdays: repeat === 'weekly' ? weekdays : 0,
+      remindAt,
+    });
+  };
+  const confirmDelete = () => {
+    if (!task || !onDelete) return;
+    Alert.alert('Görevi sil', `"${task.title}" silinsin mi?`, [
+      { text: 'Vazgeç', style: 'cancel' },
+      { text: 'Sil', style: 'destructive', onPress: () => onDelete(task.id) },
+    ]);
   };
 
   return (
@@ -46,9 +80,9 @@ export function AddTaskModal({ visible, date, nodes, initialNodeId = null, onClo
           <Pressable onPress={onClose}>
             <Text style={styles.link}>Vazgeç</Text>
           </Pressable>
-          <Text style={styles.headerTitle}>Yeni görev</Text>
+          <Text style={styles.headerTitle}>{task ? 'Görevi düzenle' : 'Yeni görev'}</Text>
           <Pressable onPress={save} disabled={!canSave}>
-            <Text style={[styles.link, styles.bold, !canSave && styles.disabled]}>Ekle</Text>
+            <Text style={[styles.link, styles.bold, !canSave && styles.disabled]}>{task ? 'Kaydet' : 'Ekle'}</Text>
           </Pressable>
         </View>
 
@@ -58,11 +92,13 @@ export function AddTaskModal({ visible, date, nodes, initialNodeId = null, onClo
             placeholder="Ne yapacaksın?"
             value={title}
             onChangeText={setTitle}
-            autoFocus
+            autoFocus={!task}
             returnKeyType="done"
             onSubmitEditing={save}
           />
-          <Text style={styles.hint}>{repeat === 'none' ? formatLong(fromKey(date)) : `${formatLong(fromKey(date))} itibarıyla`}</Text>
+          <Text style={styles.hint}>
+            {repeat === 'none' ? formatLong(fromKey(startDate)) : `${formatLong(fromKey(startDate))} itibarıyla`}
+          </Text>
 
           <Text style={styles.label}>Tekrar</Text>
           <View style={styles.segment}>
@@ -90,6 +126,24 @@ export function AddTaskModal({ visible, date, nodes, initialNodeId = null, onClo
             </View>
           )}
 
+          <Text style={styles.label}>Hatırlatıcı</Text>
+          <View style={styles.reminder}>
+            <Text style={styles.reminderText}>Bildirim gönder</Text>
+            <Switch value={remindAt !== null} onValueChange={(on) => setRemindAt(on ? '09:00' : null)} />
+          </View>
+          {remindAt !== null && (
+            <View style={styles.reminder}>
+              <Text style={styles.reminderText}>Saat</Text>
+              <DateTimePicker
+                value={timeToDate(remindAt)}
+                mode="time"
+                display="compact"
+                locale="tr-TR"
+                onChange={(_, d) => d && setRemindAt(dateToTime(d))}
+              />
+            </View>
+          )}
+
           <Text style={styles.label}>Zihin haritasında bağlı olduğu dal</Text>
           <View style={styles.chips}>
             <Pressable style={[styles.chip, nodeId === null && styles.chipOn]} onPress={() => setNodeId(null)}>
@@ -108,6 +162,12 @@ export function AddTaskModal({ visible, date, nodes, initialNodeId = null, onClo
               );
             })}
           </View>
+
+          {task && onDelete && (
+            <Pressable style={styles.delete} onPress={confirmDelete}>
+              <Text style={styles.deleteText}>Görevi sil</Text>
+            </Pressable>
+          )}
         </ScrollView>
       </View>
     </Modal>
@@ -148,4 +208,17 @@ const styles = StyleSheet.create({
   chipOn: { backgroundColor: colors.muted },
   chipText: { color: colors.muted, fontWeight: '600' },
   chipTextOn: { color: '#fff' },
+  reminder: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: colors.card,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    marginBottom: 8,
+  },
+  reminderText: { fontSize: 16, color: colors.text },
+  delete: { marginTop: 32, padding: 14, borderRadius: 12, backgroundColor: colors.card, alignItems: 'center' },
+  deleteText: { color: colors.danger, fontSize: 16, fontWeight: '600' },
 });

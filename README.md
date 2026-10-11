@@ -8,7 +8,7 @@ Günlük ve haftalık işleri takip etmek için iOS uygulaması. Görevler, zihi
 - **Hafta**: haftanın 7 günü, haftalar arası geçiş, güne görev ekleme
 - **Harita**: dalları ekle, sürükle, adlandır, sil; seçili dalın görevleri ve ilerlemesi
 
-Görevler tek seferlik, her gün ya da haftanın seçili günlerinde tekrar edebilir. Bir göreve uzun basınca silinir.
+Görevler tek seferlik, her gün ya da haftanın seçili günlerinde tekrar edebilir ve istenirse belirli bir saatte bildirim gönderir. Daireye dokununca görev tamamlanır, satıra dokununca düzenleme ekranı açılır (silme de orada).
 
 ## Çalıştırma
 
@@ -28,7 +28,5 @@ iPhone'da **Expo Go** uygulamasıyla terminaldeki QR kodu okut.
 
 ## Sonraki adımlar
 
-- Hatırlatıcı bildirimleri
-- Görev düzenleme
 - Haritada yakınlaştırma / kaydırma
 - Hesap ve cihazlar arası senkron (sonraya bırakıldı)

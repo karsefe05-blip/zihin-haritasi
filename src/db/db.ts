@@ -37,10 +37,25 @@ export async function migrate(db: SQLiteDatabase): Promise<void> {
       PRAGMA user_version = 1;
     `);
   }
+
+  if (version < 2) {
+    await db.execAsync(`
+      ALTER TABLE tasks ADD COLUMN remind_at TEXT;
+      PRAGMA user_version = 2;
+    `);
+  }
 }
 
 type NodeRow = { id: number; title: string; parent_id: number | null; x: number; y: number; color: string };
-type TaskRow = { id: number; title: string; node_id: number | null; start_date: string; repeat: Repeat; weekdays: number };
+type TaskRow = {
+  id: number;
+  title: string;
+  node_id: number | null;
+  start_date: string;
+  repeat: Repeat;
+  weekdays: number;
+  remind_at: string | null;
+};
 
 export async function getNodes(db: SQLiteDatabase): Promise<MapNode[]> {
   const rows = await db.getAllAsync<NodeRow>('SELECT * FROM nodes ORDER BY id');
@@ -71,16 +86,29 @@ export async function deleteNode(db: SQLiteDatabase, id: number): Promise<void> 
 export async function getTasks(db: SQLiteDatabase): Promise<Task[]> {
   const rows = await db.getAllAsync<TaskRow>('SELECT * FROM tasks ORDER BY id');
   return rows.map((r) => ({
-    id: r.id, title: r.title, nodeId: r.node_id, startDate: r.start_date, repeat: r.repeat, weekdays: r.weekdays,
+    id: r.id,
+    title: r.title,
+    nodeId: r.node_id,
+    startDate: r.start_date,
+    repeat: r.repeat,
+    weekdays: r.weekdays,
+    remindAt: r.remind_at,
   }));
 }
 
 export async function addTask(db: SQLiteDatabase, task: Omit<Task, 'id'>): Promise<number> {
   const res = await db.runAsync(
-    'INSERT INTO tasks (title, node_id, start_date, repeat, weekdays) VALUES (?, ?, ?, ?, ?)',
-    task.title, task.nodeId, task.startDate, task.repeat, task.weekdays,
+    'INSERT INTO tasks (title, node_id, start_date, repeat, weekdays, remind_at) VALUES (?, ?, ?, ?, ?, ?)',
+    task.title, task.nodeId, task.startDate, task.repeat, task.weekdays, task.remindAt,
   );
   return res.lastInsertRowId;
+}
+
+export async function updateTask(db: SQLiteDatabase, task: Task): Promise<void> {
+  await db.runAsync(
+    'UPDATE tasks SET title = ?, node_id = ?, start_date = ?, repeat = ?, weekdays = ?, remind_at = ? WHERE id = ?',
+    task.title, task.nodeId, task.startDate, task.repeat, task.weekdays, task.remindAt, task.id,
+  );
 }
 
 export async function deleteTask(db: SQLiteDatabase, id: number): Promise<void> {

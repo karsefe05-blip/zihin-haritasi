@@ -1,11 +1,11 @@
 import { useMemo, useState } from 'react';
 import { Alert, LayoutChangeEvent, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Svg, { Line } from 'react-native-svg';
-import { AddTaskModal } from '../components/AddTaskModal';
 import { DraggableNode, NODE_H, NODE_W } from '../components/DraggableNode';
 import { TaskRow } from '../components/TaskRow';
-import { addNode, addTask, deleteNode, deleteTask, moveNode, NODE_COLORS, renameNode } from '../db/db';
+import { addNode, deleteNode, moveNode, NODE_COLORS, renameNode } from '../db/db';
 import { useAppData } from '../hooks/useAppData';
+import { useTaskEditor } from '../hooks/useTaskEditor';
 import { startOfWeek, toKey, weekKeys } from '../lib/dates';
 import { nodeProgress, subtreeIds } from '../lib/progress';
 import { doneKey } from '../lib/recurrence';
@@ -17,7 +17,7 @@ export default function MapScreen() {
   const { db, nodes, tasks, done, reload, toggle } = useAppData(days[0], days[6]);
   const [dragPos, setDragPos] = useState<Record<number, { x: number; y: number }>>({});
   const [selectedId, setSelectedId] = useState<number | null>(null);
-  const [addingTask, setAddingTask] = useState(false);
+  const { editor, openNew, openEdit } = useTaskEditor(db, nodes, reload);
   const [canvas, setCanvas] = useState({ w: 360, h: 400 });
 
   const placed = nodes.map((n) => ({ ...n, ...dragPos[n.id] }));
@@ -124,7 +124,7 @@ export default function MapScreen() {
           </Text>
           <View style={styles.actions}>
             <Action label="+ Alt dal" onPress={addChild} />
-            <Action label="+ Görev" onPress={() => setAddingTask(true)} />
+            <Action label="+ Görev" onPress={() => openNew(today, selected.id)} />
             <Action label="Adlandır" onPress={rename} />
             {selected.parentId !== null && <Action label="Sil" onPress={remove} danger />}
           </View>
@@ -136,28 +136,14 @@ export default function MapScreen() {
                 node={t.nodeId !== null ? byId.get(t.nodeId) : undefined}
                 done={done.has(doneKey(t.id, today))}
                 onToggle={() => toggle(t.id, today)}
-                onDelete={async () => {
-                  await deleteTask(db, t.id);
-                  reload();
-                }}
+                onEdit={() => openEdit(t)}
               />
             ))}
           </ScrollView>
         </View>
       )}
 
-      <AddTaskModal
-        visible={addingTask}
-        date={today}
-        nodes={nodes}
-        initialNodeId={selectedId}
-        onClose={() => setAddingTask(false)}
-        onSave={async (task) => {
-          await addTask(db, task);
-          setAddingTask(false);
-          reload();
-        }}
-      />
+      {editor}
     </View>
   );
 }

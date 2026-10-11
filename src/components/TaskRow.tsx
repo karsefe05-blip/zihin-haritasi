@@ -1,4 +1,4 @@
-import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { colors } from '../lib/theme';
 import { describeRepeat } from '../lib/recurrence';
 import type { MapNode, Task } from '../lib/types';
@@ -8,30 +8,29 @@ type Props = {
   node?: MapNode;
   done: boolean;
   onToggle: () => void;
-  onDelete: () => void;
+  onEdit: () => void;
 };
 
-export function TaskRow({ task, node, done, onToggle, onDelete }: Props) {
+/** Daireye dokununca tamamlanır, satırın kendisine dokununca düzenleme açılır. */
+export function TaskRow({ task, node, done, onToggle, onEdit }: Props) {
   const repeat = describeRepeat(task);
-  const confirmDelete = () =>
-    Alert.alert('Görevi sil', `"${task.title}" silinsin mi?`, [
-      { text: 'Vazgeç', style: 'cancel' },
-      { text: 'Sil', style: 'destructive', onPress: onDelete },
-    ]);
 
   return (
-    <Pressable style={styles.row} onPress={onToggle} onLongPress={confirmDelete}>
-      <View style={[styles.check, done && styles.checkDone]}>{done && <Text style={styles.tick}>✓</Text>}</View>
+    <Pressable style={styles.row} onPress={onEdit}>
+      <Pressable onPress={onToggle} hitSlop={10} style={[styles.check, done && styles.checkDone]}>
+        {done && <Text style={styles.tick}>✓</Text>}
+      </Pressable>
       <View style={styles.body}>
         <Text style={[styles.title, done && styles.titleDone]}>{task.title}</Text>
-        {(node || repeat) && (
+        {(node || repeat || task.remindAt) && (
           <View style={styles.meta}>
             {node && (
               <View style={[styles.chip, { backgroundColor: node.color + '22' }]}>
                 <Text style={[styles.chipText, { color: node.color }]}>{node.title}</Text>
               </View>
             )}
-            {!!repeat && <Text style={styles.repeat}>↻ {repeat}</Text>}
+            {!!task.remindAt && <Text style={styles.metaText}>⏰ {task.remindAt}</Text>}
+            {!!repeat && <Text style={styles.metaText}>↻ {repeat}</Text>}
           </View>
         )}
       </View>
@@ -63,8 +62,8 @@ const styles = StyleSheet.create({
   body: { flex: 1 },
   title: { fontSize: 16, color: colors.text },
   titleDone: { color: colors.muted, textDecorationLine: 'line-through' },
-  meta: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 },
+  meta: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginTop: 4 },
   chip: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8 },
   chipText: { fontSize: 12, fontWeight: '600' },
-  repeat: { fontSize: 12, color: colors.muted },
+  metaText: { fontSize: 12, color: colors.muted },
 });

@@ -20,4 +20,6 @@ export interface Task {
   repeat: Repeat;
   /** Haftalık tekrar için gün maskesi: bit 0 = Pazartesi … bit 6 = Pazar. */
   weekdays: number;
+  /** HH:MM, görevin olduğu günlerde bu saatte bildirim gelir. Yoksa null. */
+  remindAt: string | null;
 }

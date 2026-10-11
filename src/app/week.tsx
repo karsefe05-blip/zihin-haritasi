@@ -1,9 +1,8 @@
 import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { AddTaskModal } from '../components/AddTaskModal';
 import { TaskRow } from '../components/TaskRow';
-import { addTask, deleteTask } from '../db/db';
 import { useAppData } from '../hooks/useAppData';
+import { useTaskEditor } from '../hooks/useTaskEditor';
 import { addDays, DAY_NAMES_LONG, formatShort, fromKey, startOfWeek, toKey, weekKeys } from '../lib/dates';
 import { doneKey, occursOn } from '../lib/recurrence';
 import { colors } from '../lib/theme';
@@ -12,7 +11,7 @@ export default function WeekScreen() {
   const [weekStart, setWeekStart] = useState(() => startOfWeek(new Date()));
   const days = useMemo(() => weekKeys(weekStart), [weekStart]);
   const { db, nodes, tasks, done, reload, toggle } = useAppData(days[0], days[6]);
-  const [addingFor, setAddingFor] = useState<string | null>(null);
+  const { editor, openNew, openEdit } = useTaskEditor(db, nodes, reload);
   const today = toKey(new Date());
   const nodeById = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
 
@@ -41,7 +40,7 @@ export default function WeekScreen() {
                   {DAY_NAMES_LONG[i]} <Text style={styles.dayDate}>{formatShort(fromKey(day))}</Text>
                 </Text>
                 <Text style={styles.count}>{list.length > 0 ? `${completed}/${list.length}` : ''}</Text>
-                <Pressable onPress={() => setAddingFor(day)} hitSlop={8}>
+                <Pressable onPress={() => openNew(day)} hitSlop={8}>
                   <Text style={styles.add}>+</Text>
                 </Pressable>
               </View>
@@ -52,10 +51,7 @@ export default function WeekScreen() {
                   node={t.nodeId !== null ? nodeById.get(t.nodeId) : undefined}
                   done={done.has(doneKey(t.id, day))}
                   onToggle={() => toggle(t.id, day)}
-                  onDelete={async () => {
-                    await deleteTask(db, t.id);
-                    reload();
-                  }}
+                  onEdit={() => openEdit(t)}
                 />
               ))}
             </View>
@@ -63,17 +59,7 @@ export default function WeekScreen() {
         })}
       </ScrollView>
 
-      <AddTaskModal
-        visible={addingFor !== null}
-        date={addingFor ?? today}
-        nodes={nodes}
-        onClose={() => setAddingFor(null)}
-        onSave={async (task) => {
-          await addTask(db, task);
-          setAddingFor(null);
-          reload();
-        }}
-      />
+      {editor}
     </View>
   );
 }

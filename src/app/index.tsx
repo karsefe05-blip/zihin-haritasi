@@ -1,10 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { FlatList, StyleSheet, Text, View } from 'react-native';
 import { AddButton } from '../components/AddButton';
-import { AddTaskModal } from '../components/AddTaskModal';
 import { TaskRow } from '../components/TaskRow';
-import { addTask, deleteTask } from '../db/db';
 import { useAppData } from '../hooks/useAppData';
+import { useTaskEditor } from '../hooks/useTaskEditor';
 import { formatLong, toKey } from '../lib/dates';
 import { doneKey, occursOn } from '../lib/recurrence';
 import { colors } from '../lib/theme';
@@ -12,7 +11,7 @@ import { colors } from '../lib/theme';
 export default function TodayScreen() {
   const today = toKey(new Date());
   const { db, nodes, tasks, done, reload, toggle } = useAppData(today, today);
-  const [adding, setAdding] = useState(false);
+  const { editor, openNew, openEdit } = useTaskEditor(db, nodes, reload);
 
   const todays = useMemo(() => tasks.filter((t) => occursOn(t, today)), [tasks, today]);
   const completed = todays.filter((t) => done.has(doneKey(t.id, today))).length;
@@ -40,26 +39,13 @@ export default function TodayScreen() {
             node={item.nodeId !== null ? nodeById.get(item.nodeId) : undefined}
             done={done.has(doneKey(item.id, today))}
             onToggle={() => toggle(item.id, today)}
-            onDelete={async () => {
-              await deleteTask(db, item.id);
-              reload();
-            }}
+            onEdit={() => openEdit(item)}
           />
         )}
       />
 
-      <AddButton onPress={() => setAdding(true)} />
-      <AddTaskModal
-        visible={adding}
-        date={today}
-        nodes={nodes}
-        onClose={() => setAdding(false)}
-        onSave={async (task) => {
-          await addTask(db, task);
-          setAdding(false);
-          reload();
-        }}
-      />
+      <AddButton onPress={() => openNew(today)} />
+      {editor}
     </View>
   );
 }
