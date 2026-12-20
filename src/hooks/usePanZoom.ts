@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { PanResponder, View } from 'react-native';
+import { PanResponder, type ViewInstance } from 'react-native';
 
 export type ViewTransform = { s: number; tx: number; ty: number };
 
@@ -18,7 +18,7 @@ export function usePanZoom(onTap: () => void) {
   const tapRef = useRef(onTap);
   tapRef.current = onTap;
 
-  const ref = useRef<View>(null);
+  const ref = useRef<ViewInstance>(null);
   const origin = useRef({ x: 0, y: 0 });
   const g = useRef({
     mode: 'none' as 'none' | 'pan' | 'pinch',
