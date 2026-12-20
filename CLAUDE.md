@@ -26,7 +26,7 @@ Bu uygulama Efe'nin **okul projesi**. Resmi başlık: **"Zihin Haritası Tabanl�
 ## Verilmiş kararlar
 
 - **Sadece iOS** (şimdilik). Android'e özel iş yapma.
-- **React Native + Expo** (SDK 57, Expo Router), veriler cihazda **SQLite** (`expo-sqlite`).
+- **React Native + Expo** (SDK 58, Expo Router; iPhone'daki Expo Go yalnızca en son SDK'yı açar), veriler cihazda **SQLite** (`expo-sqlite`).
 - **Backend, hesap ve senkron yok** (sonraya bırakıldı). Efe istemedikçe ekleme.
 - Kod bu GitHub reposunda.
 
