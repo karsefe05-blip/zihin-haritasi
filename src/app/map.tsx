@@ -17,12 +17,18 @@ import {
   linkShape,
   placeChild,
   ROOT_R,
+  TASK_FONT,
+  taskLeaves,
   type NodeLayout,
   type Pt,
 } from '../lib/mindmap';
 import { nodeProgress, subtreeIds } from '../lib/progress';
-import { doneKey } from '../lib/recurrence';
+import { doneKey, occursOn } from '../lib/recurrence';
 import { colors } from '../lib/theme';
+import type { Task } from '../lib/types';
+
+/** Haritada gösterilen bir görevin bugünkü durumu. */
+type TaskInfo = { task: Task; active: boolean; isDone: boolean; text: string };
 
 const ROOT_LABEL_W = 170;
 
@@ -37,6 +43,7 @@ export default function MapScreen() {
   const [linkFrom, setLinkFrom] = useState<number | null>(null);
   const [iconFor, setIconFor] = useState<number | null>(null);
   const [canvas, setCanvas] = useState<{ w: number; h: number } | null>(null);
+  const [showTasks, setShowTasks] = useState(true);
   const pz = usePanZoom(() => {
     setSelectedId(null);
     setLinkFrom(null);
@@ -48,6 +55,23 @@ export default function MapScreen() {
   const root = placed.find((n) => n.parentId === null);
   const selected = selectedId !== null ? layout.get(selectedId) : undefined;
   const progressOf = (id: number) => nodeProgress(id, nodes, tasks, done, days);
+  const byId = new Map(placed.map((n) => [n.id, n]));
+
+  // Görevler haritanın en ince uç dalları olarak görünür. Tekrar edenler hep, tek seferlikler
+  // bu haftadan itibaren gösterilir; geçmiş haftalardan kalanlar haritayı kalabalıklaştırmasın.
+  const taskInfo: TaskInfo[] = tasks
+    .filter((t) => t.nodeId !== null && (t.repeat !== 'none' || t.startDate >= days[0]))
+    .map((t) => {
+      const active = occursOn(t, today);
+      const isDone = done.has(doneKey(t.id, t.repeat === 'none' ? t.startDate : today));
+      const glyph = isDone ? '✓' : active ? '○' : '·';
+      return { task: t, active, isDone, text: `${glyph} ${t.title}` };
+    });
+  const infoById = new Map(taskInfo.map((i) => [i.task.id, i]));
+  const leaves = showTasks
+    ? taskLeaves(layout, taskInfo.map((i) => ({ id: i.task.id, nodeId: i.task.nodeId!, text: i.text })))
+    : [];
+  const leafOpacity = (i: TaskInfo) => (i.isDone ? 0.45 : i.active ? 1 : 0.55);
 
   /** Bütün haritayı ekrana sığdırır. */
   const fit = () => {
@@ -62,6 +86,12 @@ export default function MapScreen() {
       maxX = Math.max(maxX, l.start.x, l.end.x);
       minY = Math.min(minY, l.start.y - l.font * 1.5);
       maxY = Math.max(maxY, l.start.y + 16);
+    }
+    for (const f of leaves) {
+      minX = Math.min(minX, f.start.x, f.end.x);
+      maxX = Math.max(maxX, f.start.x, f.end.x);
+      minY = Math.min(minY, f.start.y - TASK_FONT * 1.5);
+      maxY = Math.max(maxY, f.start.y + 4);
     }
     const pad = 24;
     const scale = Math.min(
@@ -104,6 +134,16 @@ export default function MapScreen() {
       return;
     }
     setSelectedId(id);
+  };
+
+  /** Bugünkü göreve dokununca yapıldı/yapılmadı olur; bugün günü olmayan görevde düzenleme açılır. */
+  const onPressTask = (info: TaskInfo) => {
+    if (linkFrom !== null) {
+      setLinkFrom(null);
+      return;
+    }
+    if (info.active) toggle(info.task.id, today);
+    else openEdit(info.task);
   };
 
   /**
@@ -198,7 +238,6 @@ export default function MapScreen() {
 
   const linked = selected ? tasks.filter((t) => t.nodeId !== null && subtreeIds(selected.node.id, nodes).has(t.nodeId)) : [];
   const selProgress = selected ? progressOf(selected.node.id) : null;
-  const byId = new Map(placed.map((n) => [n.id, n]));
   const linkFromNode = linkFrom !== null ? byId.get(linkFrom) : undefined;
   const iconNode = iconFor !== null ? byId.get(iconFor) : undefined;
 
@@ -218,6 +257,24 @@ export default function MapScreen() {
             {branches.map((l) => (
               <Branch key={l.node.id} l={l} root={rootL!.start} progress={progressOf(l.node.id)} />
             ))}
+
+            {leaves.map((f) => {
+              const color = byId.get(f.nodeId)?.color ?? colors.primary;
+              return (
+                <G key={`t${f.id}`} opacity={leafOpacity(infoById.get(f.id)!)}>
+                  <Path d={f.path} stroke={color} strokeWidth={1.4} strokeLinecap="round" fill="none" />
+                  <Line
+                    x1={f.start.x}
+                    y1={f.start.y}
+                    x2={f.end.x}
+                    y2={f.end.y}
+                    stroke={color}
+                    strokeWidth={1.2}
+                    strokeLinecap="round"
+                  />
+                </G>
+              );
+            })}
 
             {links.map((k) => {
               const a = layout.get(k.fromId);
@@ -254,6 +311,39 @@ export default function MapScreen() {
             )}
           </G>
         </Svg>
+
+        {leaves.map((f) => {
+          const info = infoById.get(f.id)!;
+          return (
+            <Pressable
+              key={`t${f.id}`}
+              onPress={() => onPressTask(info)}
+              onLongPress={() => openEdit(info.task)}
+              style={{
+                position: 'absolute',
+                left: tx + s * (f.dir > 0 ? f.start.x : f.start.x - f.width),
+                top: ty + s * (f.start.y - TASK_FONT * 1.45),
+                width: s * f.width,
+                opacity: leafOpacity(info),
+              }}
+            >
+              <Text
+                allowFontScaling={false}
+                numberOfLines={1}
+                style={{
+                  fontSize: TASK_FONT * s,
+                  lineHeight: TASK_FONT * 1.4 * s,
+                  color: byId.get(f.nodeId)?.color ?? colors.primary,
+                  fontWeight: '600',
+                  textAlign: f.dir > 0 ? 'left' : 'right',
+                  textDecorationLine: info.isDone ? 'line-through' : 'none',
+                }}
+              >
+                {info.text}
+              </Text>
+            </Pressable>
+          );
+        })}
 
         {branches.map((l) => {
           const p = progressOf(l.node.id);
@@ -347,13 +437,23 @@ export default function MapScreen() {
             </Pressable>
           </View>
         ) : (
-          !selected && <Text style={styles.hint}>Dala dokun · sürükle · iki parmakla yakınlaştır</Text>
+          !selected && (
+            <Text style={styles.hint}>
+              Dala dokun · sürükle · iki parmakla yakınlaştır
+              {leaves.length > 0 ? '\nGöreve dokun: yapıldı ✓ · basılı tut: düzenle' : ''}
+            </Text>
+          )
         )}
 
         {!linkFromNode && (
-          <Pressable style={styles.fit} onPress={fit}>
-            <Text style={styles.fitText}>⤢ Sığdır</Text>
-          </Pressable>
+          <>
+            <Pressable style={[styles.corner, { left: 8 }]} onPress={() => setShowTasks((v) => !v)}>
+              <Text style={styles.cornerText}>{showTasks ? '☑' : '☐'} Görevler</Text>
+            </Pressable>
+            <Pressable style={[styles.corner, { right: 8 }]} onPress={fit}>
+              <Text style={styles.cornerText}>⤢ Sığdır</Text>
+            </Pressable>
+          </>
         )}
       </View>
 
@@ -454,7 +554,7 @@ const styles = StyleSheet.create({
   root: { position: 'absolute', alignItems: 'center' },
   rootCircle: { alignItems: 'center', justifyContent: 'center' },
   rootTitle: { fontWeight: '800', color: colors.text },
-  hint: { position: 'absolute', bottom: 12, alignSelf: 'center', color: colors.muted },
+  hint: { position: 'absolute', bottom: 12, alignSelf: 'center', color: colors.muted, textAlign: 'center' },
   banner: {
     position: 'absolute',
     top: 8,
@@ -469,16 +569,15 @@ const styles = StyleSheet.create({
   },
   bannerText: { flex: 1, color: '#fff', fontSize: 13 },
   bannerCancel: { color: '#fff', fontWeight: '700' },
-  fit: {
+  corner: {
     position: 'absolute',
     top: 8,
-    right: 8,
     backgroundColor: colors.bg,
     borderRadius: 10,
     paddingHorizontal: 10,
     paddingVertical: 6,
   },
-  fitText: { color: colors.primary, fontWeight: '600' },
+  cornerText: { color: colors.primary, fontWeight: '600' },
   panel: {
     backgroundColor: colors.card,
     borderTopLeftRadius: 18,

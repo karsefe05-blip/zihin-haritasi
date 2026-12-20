@@ -28,13 +28,19 @@ export function fontSizeFor(depth: number): number {
   return FONT_SIZES[Math.min(depth, FONT_SIZES.length - 1)];
 }
 
+/** Yazının yaklaşık genişliği (ölçmeden; büyük harfler biraz daha geniş sayılır). */
+export function textWidth(text: string, font: number): number {
+  let w = 0;
+  for (const ch of Array.from(text)) {
+    w += ch === ch.toUpperCase() && ch !== ch.toLowerCase() ? font * 0.68 : font * 0.56;
+  }
+  return w;
+}
+
 /** Etiketin yaklaşık genişliği. Çizgi kelime kadar uzun olsun diye kullanılır. */
 export function labelWidth(node: MapNode, depth: number): number {
   const f = fontSizeFor(depth);
-  let w = 0;
-  for (const ch of Array.from(node.title)) {
-    w += ch === ch.toUpperCase() && ch !== ch.toLowerCase() ? f * 0.68 : f * 0.56;
-  }
+  let w = textWidth(node.title, f);
   if (node.icon) w += f * 1.5;
   return Math.max(w + 10, 36);
 }
@@ -190,6 +196,96 @@ export function placeChild(parent: NodeLayout, siblingCount: number): Pt {
   const offsets = [-45, 45, 0, -90, 90, -135, 135];
   const dy = offsets[siblingCount % offsets.length];
   return { x: parent.end.x + parent.dir * 55, y: parent.end.y + dy };
+}
+
+/** Görev dallarının yazı boyutu: haritanın en ince, en dıştaki dalları. */
+export const TASK_FONT = 12;
+const TASK_GAP = 20;
+const TASK_MAX_W = 170;
+
+export type TaskLeafInput = { id: number; nodeId: number; text: string };
+
+export type TaskLeaf = {
+  id: number;
+  nodeId: number;
+  dir: 1 | -1;
+  /** Görev yazısının başladığı nokta (ince dalın bittiği yer). */
+  start: Pt;
+  end: Pt;
+  width: number;
+  /** Bağlı olduğu daldan görev yazısına uzanan ince dal. */
+  path: string;
+};
+
+/**
+ * Görevleri bağlı oldukları dalın en ince uç dalları olarak yerleştirir.
+ * - Görevler dalın ucundan yelpaze gibi açılır.
+ * - Dalın alt dalları varsa görevler onların boş tarafına (hepsinin altına ya da üstüne) dizilir,
+ *   böylece alt dallarla üst üste binmez.
+ * - Merkeze bağlı görevler merkezin başlığının altından sarkar.
+ */
+export function taskLeaves(layout: Map<number, NodeLayout>, tasks: TaskLeafInput[]): TaskLeaf[] {
+  const childYs = new Map<number, number[]>();
+  for (const l of layout.values()) {
+    if (l.depth === 0 || l.node.parentId === null) continue;
+    const ys = childYs.get(l.node.parentId);
+    if (ys) ys.push(l.start.y);
+    else childYs.set(l.node.parentId, [l.start.y]);
+  }
+
+  const groups = new Map<number, TaskLeafInput[]>();
+  for (const t of tasks) {
+    if (!layout.has(t.nodeId)) continue;
+    const g = groups.get(t.nodeId);
+    if (g) g.push(t);
+    else groups.set(t.nodeId, [t]);
+  }
+
+  const out: TaskLeaf[] = [];
+  for (const [nodeId, items] of groups) {
+    const l = layout.get(nodeId)!;
+    const n = items.length;
+    items.forEach((t, k) => {
+      const width = Math.min(textWidth(t.text, TASK_FONT) + 8, TASK_MAX_W);
+      let dir: 1 | -1 = l.dir;
+      let a: Pt;
+      let b: Pt;
+      let c1: Pt;
+      let c2: Pt;
+      if (l.depth > 0) {
+        a = l.end;
+        const ys = childYs.get(nodeId);
+        let y: number;
+        if (!ys) {
+          y = a.y + (k - (n - 1) / 2) * TASK_GAP;
+        } else if (ys.reduce((sum, v) => sum + v, 0) / ys.length <= a.y) {
+          y = Math.max(...ys, a.y) + 26 + k * TASK_GAP;
+        } else {
+          y = Math.min(...ys, a.y) - 26 - k * TASK_GAP;
+        }
+        const dx = 28 + Math.abs(y - a.y) * 0.25;
+        b = { x: a.x + dir * dx, y };
+        c1 = { x: a.x + (dir * dx) / 2, y: a.y };
+        c2 = { x: b.x - (dir * dx) / 2, y: b.y };
+      } else {
+        dir = 1;
+        a = { x: l.start.x - 24, y: l.start.y + ROOT_R + 27 };
+        b = { x: a.x + dir * 18, y: a.y + 16 + k * TASK_GAP };
+        c1 = { x: a.x, y: a.y + (b.y - a.y) * 0.75 };
+        c2 = { x: b.x - dir * 10, y: b.y };
+      }
+      out.push({
+        id: t.id,
+        nodeId,
+        dir,
+        start: b,
+        end: { x: b.x + dir * width, y: b.y },
+        width,
+        path: `M${f1(a.x)} ${f1(a.y)} C${f1(c1.x)} ${f1(c1.y)} ${f1(c2.x)} ${f1(c2.y)} ${f1(b.x)} ${f1(b.y)}`,
+      });
+    });
+  }
+  return out;
 }
 
 /** Merkez halkanın renkleri. Buzan merkez görselde en az üç renk ister. */
