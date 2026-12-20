@@ -37,15 +37,17 @@ Bu uygulama Efe'nin **okul projesi**. Resmi başlık: **"Zihin Haritası Tabanl�
 - **Harita** ekranı: dal ekle, sürükle, adlandır, sil; seçili dalın görevleri ve ilerlemesi
 - Tekrarlayan görevler (tek sefer / her gün / haftanın seçili günleri), görev ile dal bağlantısı
 - Görev düzenleme ve silme
-- Hatırlatıcı bildirimleri (`src/lib/notifications.ts`), telefonda henüz tam test edilmedi
+- Hatırlatıcı bildirimleri (`src/lib/notifications.ts`): önümüzdeki 7 gün için her gün ayrı bildirim kurulur; görev tamamlanınca o günün bildirimi silinir. Telefonda henüz tam test edilmedi
+- **Buzan'a göre harita** (`src/app/map.tsx`, geometri `src/lib/mindmap.ts`): merkezde simge + çok renkli halka, kalından inceye kıvrımlı dallar, kelime çizginin üstünde ve çizgi kelime kadar uzun, her ana dal kendi rengi, derinliğe göre küçülen yazı, dal simgeleri, dallar arası çağrışım okları, tek anahtar kelime uyarısı. Çizgi dalın haftalık ilerlemesi kadar dolar
+- Haritada kaydırma, iki parmakla yakınlaştırma, "Sığdır" düğmesi
 
 ## Bilinen sorunlar
 
-- Günlük hatırlatıcı, görev o gün erkenden tamamlanmış olsa bile yine de çalıyor.
+- Uygulama 7 günden uzun açılmazsa hatırlatıcılar durur (iOS en fazla 64 bekleyen bildirim tutuyor, o yüzden pencere 7 gün).
 
 ## Bekleyen işler
 
-- **Harita yeniden tasarımı beklemede.** Efe Tony Buzan'ın kitabını okuyor ve not getirecek (merkezde görsel, kalından inceye dallar, dal başına tek anahtar kelime, renkler/ikonlar). Notlar gelmeden haritayı baştan tasarlama.
+- Harita, Efe'nin kararıyla Buzan'ın *The Mind Map Book* kitabındaki zihin haritası kurallarına göre yeniden tasarlandı (Efe kitabı okumaya yetişemedi; referans kitabın kendisi). Yeni harita özellikleri bu kurallara dayanmalı.
 - **Unutulmaması gereken fikir:** programların içinde arkadaşlıklar/ilişkiler. Kişileri bir iletişim aralığıyla takip et; örneğin 2 hafta görüşülmezse "X kişi aranacak" hatırlatması.
 - Park edilmiş fikirler (Efe "sonra" dedi, kendisi istemeden başlama):
   1. Tekrarlayan görevlerde alışkanlık serisi (streak)
@@ -55,7 +57,6 @@ Bu uygulama Efe'nin **okul projesi**. Resmi başlık: **"Zihin Haritası Tabanl�
   5. Dallara hedef ve bitiş tarihi
   6. iOS ana ekran widget'ı
   7. Dışa/içe aktarma (yedek)
-- Haritada yakınlaştırma / kaydırma
 
 ## Proje yapısı
 

@@ -1,20 +1,23 @@
 import { useFocusEffect } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useCallback, useState } from 'react';
-import { getCompletions, getNodes, getTasks, setCompleted } from '../db/db';
+import { getCompletions, getLinks, getNodes, getTasks, setCompleted } from '../db/db';
+import { syncReminders } from '../lib/notifications';
 import { doneKey } from '../lib/recurrence';
-import type { MapNode, Task } from '../lib/types';
+import type { MapLink, MapNode, Task } from '../lib/types';
 
-/** Düğümleri, görevleri ve [from, to] aralığındaki tamamlananları yükler; sekmeye her dönüşte tazeler. */
+/** Düğümleri, çağrışım oklarını, görevleri ve [from, to] aralığındaki tamamlananları yükler; sekmeye her dönüşte tazeler. */
 export function useAppData(from: string, to: string) {
   const db = useSQLiteContext();
   const [nodes, setNodes] = useState<MapNode[]>([]);
+  const [links, setLinks] = useState<MapLink[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [done, setDone] = useState<Set<string>>(new Set());
 
   const reload = useCallback(async () => {
-    const [n, t, d] = await Promise.all([getNodes(db), getTasks(db), getCompletions(db, from, to)]);
+    const [n, l, t, d] = await Promise.all([getNodes(db), getLinks(db), getTasks(db), getCompletions(db, from, to)]);
     setNodes(n);
+    setLinks(l);
     setTasks(t);
     setDone(d);
   }, [db, from, to]);
@@ -36,9 +39,11 @@ export function useAppData(from: string, to: string) {
         return s;
       });
       await setCompleted(db, taskId, date, next);
+      // Tamamlanan günün hatırlatıcısı silinsin, geri alınırsa yeniden kurulsun.
+      syncReminders(db);
     },
     [db, done],
   );
 
-  return { db, nodes, tasks, done, reload, toggle };
+  return { db, nodes, links, tasks, done, reload, toggle };
 }

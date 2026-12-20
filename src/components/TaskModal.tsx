@@ -157,7 +157,10 @@ export function TaskModal({ visible, date, nodes, initialNodeId = null, task = n
                   style={[styles.chip, { borderColor: n.color }, on && { backgroundColor: n.color }]}
                   onPress={() => setNodeId(n.id)}
                 >
-                  <Text style={[styles.chipText, { color: on ? '#fff' : n.color }]}>{n.title}</Text>
+                  <Text style={[styles.chipText, { color: on ? '#fff' : n.color }]}>
+                    {n.icon ? `${n.icon} ` : ''}
+                    {n.title}
+                  </Text>
                 </Pressable>
               );
             })}

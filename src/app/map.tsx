@@ -1,38 +1,92 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, LayoutChangeEvent, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import Svg, { Line } from 'react-native-svg';
-import { DraggableNode, NODE_H, NODE_W } from '../components/DraggableNode';
+import Svg, { Circle, G, Line, Path } from 'react-native-svg';
+import { Draggable } from '../components/Draggable';
+import { IconPicker } from '../components/IconPicker';
 import { TaskRow } from '../components/TaskRow';
-import { addNode, deleteNode, moveNode, NODE_COLORS, renameNode } from '../db/db';
+import { addNode, deleteNode, moveNode, NODE_COLORS, renameNode, setNodeIcon, toggleLink } from '../db/db';
 import { useAppData } from '../hooks/useAppData';
+import { usePanZoom } from '../hooks/usePanZoom';
 import { useTaskEditor } from '../hooks/useTaskEditor';
 import { startOfWeek, toKey, weekKeys } from '../lib/dates';
+import {
+  branchPath,
+  centralColors,
+  labelCenter,
+  layoutMap,
+  linkShape,
+  placeChild,
+  ROOT_R,
+  type NodeLayout,
+  type Pt,
+} from '../lib/mindmap';
 import { nodeProgress, subtreeIds } from '../lib/progress';
 import { doneKey } from '../lib/recurrence';
 import { colors } from '../lib/theme';
 
+const ROOT_LABEL_W = 170;
+
 export default function MapScreen() {
   const days = useMemo(() => weekKeys(startOfWeek(new Date())), []);
   const today = toKey(new Date());
-  const { db, nodes, tasks, done, reload, toggle } = useAppData(days[0], days[6]);
-  const [dragPos, setDragPos] = useState<Record<number, { x: number; y: number }>>({});
-  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const { db, nodes, links, tasks, done, reload, toggle } = useAppData(days[0], days[6]);
   const { editor, openNew, openEdit } = useTaskEditor(db, nodes, reload);
-  const [canvas, setCanvas] = useState({ w: 360, h: 400 });
+  const [dragPos, setDragPos] = useState<Record<number, Pt>>({});
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  /** Çağrışım oku çizilirken okun çıktığı dal. */
+  const [linkFrom, setLinkFrom] = useState<number | null>(null);
+  const [iconFor, setIconFor] = useState<number | null>(null);
+  const [canvas, setCanvas] = useState<{ w: number; h: number } | null>(null);
+  const pz = usePanZoom(() => {
+    setSelectedId(null);
+    setLinkFrom(null);
+  });
+  const { s, tx, ty } = pz.view;
 
-  const placed = nodes.map((n) => ({ ...n, ...dragPos[n.id] }));
-  const byId = new Map(placed.map((n) => [n.id, n]));
-  const selected = selectedId !== null ? byId.get(selectedId) : undefined;
+  const placed = useMemo(() => nodes.map((n) => ({ ...n, ...dragPos[n.id] })), [nodes, dragPos]);
+  const layout = useMemo(() => layoutMap(placed), [placed]);
+  const root = placed.find((n) => n.parentId === null);
+  const selected = selectedId !== null ? layout.get(selectedId) : undefined;
+  const progressOf = (id: number) => nodeProgress(id, nodes, tasks, done, days);
 
-  const clamp = (x: number, y: number) => ({
-    x: Math.min(Math.max(x, NODE_W / 2), canvas.w - NODE_W / 2),
-    y: Math.min(Math.max(y, NODE_H / 2), canvas.h - NODE_H / 2),
+  /** Bütün haritayı ekrana sığdırır. */
+  const fit = () => {
+    if (!canvas || !root) return;
+    let minX = root.x - ROOT_LABEL_W / 2;
+    let maxX = root.x + ROOT_LABEL_W / 2;
+    let minY = root.y - ROOT_R;
+    let maxY = root.y + ROOT_R + 30;
+    for (const l of layout.values()) {
+      if (l.depth === 0) continue;
+      minX = Math.min(minX, l.start.x, l.end.x);
+      maxX = Math.max(maxX, l.start.x, l.end.x);
+      minY = Math.min(minY, l.start.y - l.font * 1.5);
+      maxY = Math.max(maxY, l.start.y + 16);
+    }
+    const pad = 24;
+    const scale = Math.min(
+      Math.max(Math.min((canvas.w - 2 * pad) / (maxX - minX), (canvas.h - 2 * pad) / (maxY - minY)), 0.35),
+      1.2,
+    );
+    pz.setView({
+      s: scale,
+      tx: canvas.w / 2 - ((minX + maxX) / 2) * scale,
+      ty: canvas.h / 2 - ((minY + maxY) / 2) * scale,
+    });
+  };
+
+  // İlk açılışta haritayı ortala.
+  const fitted = useRef(false);
+  useEffect(() => {
+    if (!fitted.current && canvas && root) {
+      fitted.current = true;
+      fit();
+    }
   });
 
-  const onMove = (id: number, x: number, y: number) => setDragPos((p) => ({ ...p, [id]: clamp(x, y) }));
+  const onMove = (id: number, x: number, y: number) => setDragPos((p) => ({ ...p, [id]: { x, y } }));
   const onDrop = async (id: number, x: number, y: number) => {
-    const c = clamp(x, y);
-    await moveNode(db, id, c.x, c.y);
+    await moveNode(db, id, x, y);
     await reload();
     setDragPos((p) => {
       const { [id]: _, ...rest } = p;
@@ -40,15 +94,60 @@ export default function MapScreen() {
     });
   };
 
+  const onPressNode = async (id: number) => {
+    if (linkFrom !== null) {
+      if (id !== linkFrom) {
+        await toggleLink(db, linkFrom, id);
+        await reload();
+      }
+      setLinkFrom(null);
+      return;
+    }
+    setSelectedId(id);
+  };
+
+  /**
+   * Dal adı sorar. Buzan her dala tek anahtar kelime yazılmasını ister;
+   * birden fazla kelime girilirse uyarır ama karar kullanıcının.
+   */
+  const askTitle = (title: string, message: string | undefined, initial: string, oneWord: boolean, onOk: (v: string) => void) => {
+    Alert.prompt(
+      title,
+      message,
+      (value) => {
+        const v = value?.trim();
+        if (!v) return;
+        if (oneWord && /\s/.test(v)) {
+          Alert.alert(
+            'Tek anahtar kelime',
+            `Buzan her dala tek bir anahtar kelime yazmayı önerir. "${v}" yerine en önemli kelimeyi yazıp ayrıntıları alt dallara bölebilirsin.`,
+            [
+              { text: 'Düzelt', onPress: () => askTitle(title, message, v, oneWord, onOk) },
+              { text: 'Yine de kaydet', onPress: () => onOk(v) },
+            ],
+          );
+          return;
+        }
+        onOk(v);
+      },
+      'plain-text',
+      initial,
+    );
+  };
+
   const addChild = () => {
     if (!selected) return;
-    Alert.prompt('Yeni dal', `"${selected.title}" altına`, async (title) => {
-      if (!title?.trim()) return;
-      const siblings = placed.filter((n) => n.parentId === selected.id).length;
-      const angle = (siblings * Math.PI) / 3 + Math.PI / 6;
-      const pos = clamp(selected.x + Math.cos(angle) * 150, selected.y + Math.sin(angle) * 110);
-      const color = selected.parentId === null ? NODE_COLORS[(nodes.length) % NODE_COLORS.length] : selected.color;
-      const id = await addNode(db, { title: title.trim(), parentId: selected.id, x: pos.x, y: pos.y, color });
+    const parent = selected.node;
+    askTitle('Yeni dal', `"${parent.title}" dalına tek bir anahtar kelime`, '', true, async (title) => {
+      const siblings = placed.filter((n) => n.parentId === parent.id);
+      const pos = placeChild(selected, siblings.length);
+      let color = parent.color;
+      if (selected.depth === 0) {
+        // Her ana dal kendi rengini alır; alt dallar ana dalın rengini sürdürür.
+        const used = new Set(siblings.map((n) => n.color));
+        color = NODE_COLORS.find((c) => !used.has(c)) ?? NODE_COLORS[siblings.length % NODE_COLORS.length];
+      }
+      const id = await addNode(db, { title, parentId: parent.id, x: pos.x, y: pos.y, color, icon: null });
       await reload();
       setSelectedId(id);
     });
@@ -56,26 +155,27 @@ export default function MapScreen() {
 
   const rename = () => {
     if (!selected) return;
-    Alert.prompt('Yeniden adlandır', undefined, async (title) => {
-      if (!title?.trim()) return;
-      await renameNode(db, selected.id, title.trim());
+    const n = selected.node;
+    askTitle('Yeniden adlandır', undefined, n.title, selected.depth > 0, async (title) => {
+      await renameNode(db, n.id, title);
       reload();
-    }, 'plain-text', selected.title);
+    });
   };
 
   const remove = () => {
-    if (!selected || selected.parentId === null) return;
-    const count = subtreeIds(selected.id, nodes).size - 1;
+    if (!selected || selected.depth === 0) return;
+    const n = selected.node;
+    const count = subtreeIds(n.id, nodes).size - 1;
     Alert.alert(
       'Dalı sil',
-      `"${selected.title}"${count > 0 ? ` ve altındaki ${count} dal` : ''} silinsin mi? Bağlı görevler silinmez, bağlantısız kalır.`,
+      `"${n.title}"${count > 0 ? ` ve altındaki ${count} dal` : ''} silinsin mi? Bağlı görevler silinmez, bağlantısız kalır.`,
       [
         { text: 'Vazgeç', style: 'cancel' },
         {
           text: 'Sil',
           style: 'destructive',
           onPress: async () => {
-            await deleteNode(db, selected.id);
+            await deleteNode(db, n.id);
             setSelectedId(null);
             reload();
           },
@@ -84,39 +184,185 @@ export default function MapScreen() {
     );
   };
 
-  const linked = selected ? tasks.filter((t) => t.nodeId !== null && subtreeIds(selected.id, nodes).has(t.nodeId)) : [];
-  const selProgress = selected ? nodeProgress(selected.id, nodes, tasks, done, days) : null;
+  const pickIcon = async (icon: string | null) => {
+    if (iconFor === null) return;
+    await setNodeIcon(db, iconFor, icon);
+    setIconFor(null);
+    reload();
+  };
+
+  const rootL = root ? layout.get(root.id) : undefined;
+  const branches = [...layout.values()].filter((l) => l.depth > 0);
+  const ring = centralColors(branches.filter((l) => l.depth === 1).map((l) => l.node.color), NODE_COLORS);
+  const circ = 2 * Math.PI * ROOT_R;
+
+  const linked = selected ? tasks.filter((t) => t.nodeId !== null && subtreeIds(selected.node.id, nodes).has(t.nodeId)) : [];
+  const selProgress = selected ? progressOf(selected.node.id) : null;
+  const byId = new Map(placed.map((n) => [n.id, n]));
+  const linkFromNode = linkFrom !== null ? byId.get(linkFrom) : undefined;
+  const iconNode = iconFor !== null ? byId.get(iconFor) : undefined;
 
   return (
     <View style={styles.container}>
-      <Pressable
+      <View
+        ref={pz.ref}
         style={styles.canvas}
-        onPress={() => setSelectedId(null)}
-        onLayout={(e: LayoutChangeEvent) => setCanvas({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}
+        onLayout={(e: LayoutChangeEvent) => {
+          setCanvas({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height });
+          pz.measure();
+        }}
+        {...pz.panHandlers}
       >
-        <Svg style={StyleSheet.absoluteFill}>
-          {placed.map((n) => {
-            const p = n.parentId !== null ? byId.get(n.parentId) : undefined;
-            return p ? <Line key={n.id} x1={p.x} y1={p.y} x2={n.x} y2={n.y} stroke={n.color} strokeWidth={2.5} strokeOpacity={0.5} /> : null;
-          })}
+        <Svg style={StyleSheet.absoluteFill} pointerEvents="none">
+          <G transform={`translate(${tx} ${ty}) scale(${s})`}>
+            {branches.map((l) => (
+              <Branch key={l.node.id} l={l} root={rootL!.start} progress={progressOf(l.node.id)} />
+            ))}
+
+            {links.map((k) => {
+              const a = layout.get(k.fromId);
+              const b = layout.get(k.toId);
+              if (!a || !b) return null;
+              const gap = (l: NodeLayout) => (l.depth === 0 ? ROOT_R + 6 : 14);
+              const shape = linkShape(labelCenter(a), labelCenter(b), gap(a), gap(b));
+              if (!shape) return null;
+              return (
+                <G key={`${k.fromId}-${k.toId}`} opacity={0.85}>
+                  <Path d={shape.path} stroke={a.node.color} strokeWidth={1.8} strokeDasharray="6 5" fill="none" />
+                  <Path d={shape.head} fill={a.node.color} />
+                </G>
+              );
+            })}
+
+            {rootL && (
+              <G>
+                <Circle cx={rootL.start.x} cy={rootL.start.y} r={ROOT_R} fill="#fff" />
+                {ring.map((c, i) => (
+                  <Circle
+                    key={c}
+                    cx={rootL.start.x}
+                    cy={rootL.start.y}
+                    r={ROOT_R}
+                    stroke={c}
+                    strokeWidth={7}
+                    fill="none"
+                    strokeDasharray={`${circ / ring.length} ${circ}`}
+                    strokeDashoffset={-(i * circ) / ring.length}
+                  />
+                ))}
+              </G>
+            )}
+          </G>
         </Svg>
-        {placed.map((n) => (
-          <DraggableNode
-            key={n.id}
-            node={n}
-            selected={n.id === selectedId}
-            progress={nodeProgress(n.id, nodes, tasks, done, days)}
+
+        {branches.map((l) => {
+          const p = progressOf(l.node.id);
+          const pct = p.total > 0 ? Math.round((p.done / p.total) * 100) : null;
+          const on = l.node.id === selectedId || l.node.id === linkFrom;
+          return (
+            <Draggable
+              key={l.node.id}
+              id={l.node.id}
+              x={l.node.x}
+              y={l.node.y}
+              scale={s}
+              onMove={onMove}
+              onDrop={onDrop}
+              onPress={onPressNode}
+              style={[
+                styles.label,
+                {
+                  left: tx + s * (l.dir > 0 ? l.start.x : l.start.x - l.width),
+                  top: ty + s * (l.start.y - l.font * 1.45),
+                  width: s * l.width,
+                  borderRadius: 8 * s,
+                },
+                on && { backgroundColor: l.node.color + '22' },
+              ]}
+            >
+              <Text
+                allowFontScaling={false}
+                numberOfLines={1}
+                style={{
+                  fontSize: l.font * s,
+                  lineHeight: l.font * 1.4 * s,
+                  color: l.node.color,
+                  fontWeight: l.depth === 1 ? '800' : l.depth === 2 ? '700' : '600',
+                }}
+              >
+                {l.node.icon ? `${l.node.icon} ` : ''}
+                {l.node.title}
+              </Text>
+              <Text allowFontScaling={false} style={[styles.pct, { fontSize: 10 * s, marginTop: (l.w1 + 4) * s }]}>
+                {pct !== null ? `%${pct}` : ' '}
+              </Text>
+            </Draggable>
+          );
+        })}
+
+        {rootL && (
+          <Draggable
+            id={rootL.node.id}
+            x={rootL.node.x}
+            y={rootL.node.y}
+            scale={s}
             onMove={onMove}
             onDrop={onDrop}
-            onPress={setSelectedId}
-          />
-        ))}
-        {!selected && <Text style={styles.hint}>Bir dala dokun, sürükleyerek taşı.</Text>}
-      </Pressable>
+            onPress={onPressNode}
+            style={[
+              styles.root,
+              {
+                left: tx + s * (rootL.start.x - ROOT_LABEL_W / 2),
+                top: ty + s * (rootL.start.y - ROOT_R),
+                width: s * ROOT_LABEL_W,
+              },
+            ]}
+          >
+            <View style={[styles.rootCircle, { width: 2 * ROOT_R * s, height: 2 * ROOT_R * s }]}>
+              <Text allowFontScaling={false} style={{ fontSize: 40 * s }}>
+                {rootL.node.icon ?? '🧠'}
+              </Text>
+            </View>
+            <Text
+              allowFontScaling={false}
+              numberOfLines={1}
+              style={[
+                styles.rootTitle,
+                { fontSize: 17 * s, marginTop: 4 * s },
+                (selectedId === rootL.node.id || linkFrom === rootL.node.id) && { color: colors.primary },
+              ]}
+            >
+              {rootL.node.title}
+            </Text>
+          </Draggable>
+        )}
+
+        {linkFromNode ? (
+          <View style={styles.banner}>
+            <Text style={styles.bannerText}>
+              "{linkFromNode.title}" dalından ok çizmek için ikinci dala dokun. Var olan bir oku silmek için yine o dala dokun.
+            </Text>
+            <Pressable onPress={() => setLinkFrom(null)}>
+              <Text style={styles.bannerCancel}>Vazgeç</Text>
+            </Pressable>
+          </View>
+        ) : (
+          !selected && <Text style={styles.hint}>Dala dokun · sürükle · iki parmakla yakınlaştır</Text>
+        )}
+
+        {!linkFromNode && (
+          <Pressable style={styles.fit} onPress={fit}>
+            <Text style={styles.fitText}>⤢ Sığdır</Text>
+          </Pressable>
+        )}
+      </View>
 
       {selected && selProgress && (
         <View style={styles.panel}>
-          <Text style={[styles.panelTitle, { color: selected.color }]}>{selected.title}</Text>
+          <Text style={[styles.panelTitle, { color: selected.depth === 0 ? colors.text : selected.node.color }]}>
+            {selected.node.icon ? `${selected.node.icon} ` : ''}
+            {selected.node.title}
+          </Text>
           <Text style={styles.panelSub}>
             {selProgress.total > 0
               ? `Bu hafta ${selProgress.done}/${selProgress.total} tamamlandı`
@@ -124,9 +370,11 @@ export default function MapScreen() {
           </Text>
           <View style={styles.actions}>
             <Action label="+ Alt dal" onPress={addChild} />
-            <Action label="+ Görev" onPress={() => openNew(today, selected.id)} />
+            <Action label="+ Görev" onPress={() => openNew(today, selected.node.id)} />
             <Action label="Adlandır" onPress={rename} />
-            {selected.parentId !== null && <Action label="Sil" onPress={remove} danger />}
+            <Action label="Simge" onPress={() => setIconFor(selected.node.id)} />
+            <Action label="Ok çiz" onPress={() => setLinkFrom(selected.node.id)} />
+            {selected.depth > 0 && <Action label="Sil" onPress={remove} danger />}
           </View>
           <ScrollView style={{ maxHeight: 180 }}>
             {linked.map((t) => (
@@ -143,8 +391,50 @@ export default function MapScreen() {
         </View>
       )}
 
+      <IconPicker
+        visible={iconNode !== undefined}
+        current={iconNode?.icon ?? null}
+        allowNone={iconNode?.parentId !== null}
+        onPick={pickIcon}
+        onClose={() => setIconFor(null)}
+      />
       {editor}
     </View>
+  );
+}
+
+/**
+ * Bir dal: merkezden ya da üst dalın ucundan gelen, kalından inceye kıvrımlı şerit
+ * ve üstüne kelimenin yazıldığı, kelime kadar uzun çizgi.
+ * Çizgi, dalın bu haftaki ilerlemesi kadar dolar.
+ */
+function Branch({ l, root, progress }: { l: NodeLayout; root: Pt; progress: { done: number; total: number } }) {
+  const ratio = progress.total > 0 ? progress.done / progress.total : null;
+  return (
+    <G>
+      <Path d={branchPath(l, root)} fill={l.node.color} />
+      <Line
+        x1={l.start.x}
+        y1={l.start.y}
+        x2={l.end.x}
+        y2={l.end.y}
+        stroke={l.node.color}
+        strokeWidth={l.w1}
+        strokeLinecap="round"
+        strokeOpacity={ratio === null ? 1 : 0.3}
+      />
+      {ratio !== null && ratio > 0 && (
+        <Line
+          x1={l.start.x}
+          y1={l.start.y}
+          x2={l.start.x + l.dir * l.width * ratio}
+          y2={l.start.y}
+          stroke={l.node.color}
+          strokeWidth={l.w1}
+          strokeLinecap="round"
+        />
+      )}
+    </G>
   );
 }
 
@@ -158,8 +448,37 @@ function Action({ label, onPress, danger }: { label: string; onPress: () => void
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  canvas: { flex: 1 },
+  canvas: { flex: 1, overflow: 'hidden', backgroundColor: '#fff' },
+  label: { position: 'absolute', alignItems: 'center' },
+  pct: { color: colors.muted, fontWeight: '600' },
+  root: { position: 'absolute', alignItems: 'center' },
+  rootCircle: { alignItems: 'center', justifyContent: 'center' },
+  rootTitle: { fontWeight: '800', color: colors.text },
   hint: { position: 'absolute', bottom: 12, alignSelf: 'center', color: colors.muted },
+  banner: {
+    position: 'absolute',
+    top: 8,
+    left: 8,
+    right: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: colors.text,
+    borderRadius: 12,
+    padding: 10,
+  },
+  bannerText: { flex: 1, color: '#fff', fontSize: 13 },
+  bannerCancel: { color: '#fff', fontWeight: '700' },
+  fit: {
+    position: 'absolute',
+    top: 8,
+    right: 8,
+    backgroundColor: colors.bg,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  fitText: { color: colors.primary, fontWeight: '600' },
   panel: {
     backgroundColor: colors.card,
     borderTopLeftRadius: 18,

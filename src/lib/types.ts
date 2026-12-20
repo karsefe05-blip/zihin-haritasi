@@ -8,6 +8,14 @@ export interface MapNode {
   x: number;
   y: number;
   color: string;
+  /** Dalın simgesi (emoji). Buzan: haritanın her yerinde görsel kullan. */
+  icon: string | null;
+}
+
+/** İki dal arasındaki çağrışım oku (Buzan: dallar arası bağlantıları oklarla göster). */
+export interface MapLink {
+  fromId: number;
+  toId: number;
 }
 
 /** Bir görev. Tek seferlik ya da tekrar eden olabilir, isteğe bağlı olarak bir düğüme bağlıdır. */

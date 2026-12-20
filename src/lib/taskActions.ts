@@ -1,27 +1,24 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { Alert } from 'react-native';
 import { addTask, deleteTask, updateTask } from '../db/db';
-import { cancelTaskReminders, ensurePermission, scheduleTaskReminders } from './notifications';
+import { ensurePermission, syncReminders } from './notifications';
 import type { Task } from './types';
 
-/** Yeni görevi ya da düzenlenen görevi kaydeder ve hatırlatıcılarını kurar. */
+/** Yeni görevi ya da düzenlenen görevi kaydeder ve hatırlatıcıları yeniden kurar. */
 export async function saveTask(db: SQLiteDatabase, task: Omit<Task, 'id'> & { id?: number }): Promise<void> {
-  let saved: Task;
   if (task.id !== undefined) {
-    saved = task as Task;
-    await updateTask(db, saved);
+    await updateTask(db, task as Task);
   } else {
-    const id = await addTask(db, task);
-    saved = { ...task, id };
+    await addTask(db, task);
   }
 
-  if (saved.remindAt && !(await ensurePermission())) {
+  if (task.remindAt && !(await ensurePermission())) {
     Alert.alert('Bildirim izni yok', 'Hatırlatıcılar için Ayarlar > Expo Go > Bildirimler kısmından izin verebilirsin.');
   }
-  await scheduleTaskReminders(saved);
+  await syncReminders(db);
 }
 
 export async function removeTask(db: SQLiteDatabase, taskId: number): Promise<void> {
-  await cancelTaskReminders(taskId);
   await deleteTask(db, taskId);
+  await syncReminders(db);
 }

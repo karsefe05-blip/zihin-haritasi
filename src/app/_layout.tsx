@@ -2,14 +2,22 @@ import { SQLiteProvider } from 'expo-sqlite';
 import { StatusBar } from 'expo-status-bar';
 import Tabs from 'expo-router/js-tabs';
 import { Text } from 'react-native';
+import type { SQLiteDatabase } from 'expo-sqlite';
 import { migrate } from '../db/db';
+import { syncReminders } from '../lib/notifications';
 import { colors } from '../lib/theme';
+
+/** Veritabanını hazırlar; açılışta hatırlatıcıları önümüzdeki günler için yeniden kurar. */
+async function init(db: SQLiteDatabase) {
+  await migrate(db);
+  syncReminders(db);
+}
 
 const icon = (glyph: string) => () => <Text style={{ fontSize: 20 }}>{glyph}</Text>;
 
 export default function RootLayout() {
   return (
-    <SQLiteProvider databaseName="zihin.db" onInit={migrate}>
+    <SQLiteProvider databaseName="zihin.db" onInit={init}>
       <StatusBar style="dark" />
       <Tabs
         screenOptions={{

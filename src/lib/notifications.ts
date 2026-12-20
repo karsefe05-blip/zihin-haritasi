@@ -1,6 +1,8 @@
 import * as Notifications from 'expo-notifications';
-import { fromKey } from './dates';
-import type { Task } from './types';
+import type { SQLiteDatabase } from 'expo-sqlite';
+import { getCompletions, getTasks } from '../db/db';
+import { addDays, toKey } from './dates';
+import { doneKey, occursOn } from './recurrence';
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -11,6 +13,11 @@ Notifications.setNotificationHandler({
   }),
 });
 
+/** Kaç günlük bildirimin önceden kurulacağı. Uygulama her açıldığında pencere ileri kayar. */
+const HORIZON_DAYS = 7;
+/** iOS en fazla 64 bekleyen bildirim tutar; biraz pay bırakıyoruz. */
+const MAX_PENDING = 60;
+
 export async function ensurePermission(): Promise<boolean> {
   const current = await Notifications.getPermissionsAsync();
   if (current.granted) return true;
@@ -19,46 +26,55 @@ export async function ensurePermission(): Promise<boolean> {
   return asked.granted;
 }
 
-/** Göreve ait planlanmış tüm bildirimleri iptal eder. */
-export async function cancelTaskReminders(taskId: number): Promise<void> {
-  const scheduled = await Notifications.getAllScheduledNotificationsAsync();
-  await Promise.all(
-    scheduled
-      .filter((n) => n.content.data?.taskId === taskId)
-      .map((n) => Notifications.cancelScheduledNotificationAsync(n.identifier)),
-  );
+let running: Promise<void> = Promise.resolve();
+
+/**
+ * Tüm hatırlatıcıları baştan kurar: önümüzdeki günlerde görevin olduğu her gün için,
+ * o gün henüz tamamlanmamışsa tek seferlik bir bildirim.
+ *
+ * Eskiden "her gün" görevler iOS'un tekrarlayan bildirimiyle kuruluyordu; o yüzden görev
+ * erken tamamlansa bile bildirim yine geliyordu. Artık her gün ayrı bildirim olduğu için
+ * tamamlanan günün bildirimi silinebiliyor.
+ *
+ * Görev kaydedildiğinde, silindiğinde, tamamlandığında ve uygulama açıldığında çağrılır.
+ * Çağrılar sıraya konur, böylece aynı anda iki kurulum birbirini bozmaz.
+ */
+export function syncReminders(db: SQLiteDatabase): Promise<void> {
+  running = running.then(() => doSync(db)).catch((e) => console.warn('Hatırlatıcılar kurulamadı', e));
+  return running;
 }
 
-/** Görevin bildirimlerini baştan kurar. remindAt yoksa sadece eskileri siler. */
-export async function scheduleTaskReminders(task: Task): Promise<void> {
-  await cancelTaskReminders(task.id);
-  if (!task.remindAt) return;
+async function doSync(db: SQLiteDatabase): Promise<void> {
+  await Notifications.cancelAllScheduledNotificationsAsync();
+  const perm = await Notifications.getPermissionsAsync();
+  if (!perm.granted) return;
 
-  const [hour, minute] = task.remindAt.split(':').map(Number);
-  const content = { title: task.title, body: 'Zamanı geldi', data: { taskId: task.id } };
+  const today = new Date();
+  const days = Array.from({ length: HORIZON_DAYS }, (_, i) => addDays(today, i));
+  const [tasks, done] = await Promise.all([
+    getTasks(db),
+    getCompletions(db, toKey(days[0]), toKey(days[days.length - 1])),
+  ]);
 
-  if (task.repeat === 'none') {
-    const date = fromKey(task.startDate);
-    date.setHours(hour, minute, 0, 0);
-    if (date.getTime() <= Date.now()) return;
-    await Notifications.scheduleNotificationAsync({
-      content,
-      trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date },
-    });
-  } else if (task.repeat === 'daily') {
-    await Notifications.scheduleNotificationAsync({
-      content,
-      trigger: { type: Notifications.SchedulableTriggerInputTypes.DAILY, hour, minute },
-    });
-  } else {
-    for (let i = 0; i < 7; i++) {
-      if (!(task.weekdays & (1 << i))) continue;
-      // Bizde 0 = Pazartesi; Expo'da 1 = Pazar, 2 = Pazartesi … 7 = Cumartesi.
-      const weekday = ((i + 1) % 7) + 1;
-      await Notifications.scheduleNotificationAsync({
-        content,
-        trigger: { type: Notifications.SchedulableTriggerInputTypes.WEEKLY, weekday, hour, minute },
-      });
+  const pending: { date: Date; title: string; taskId: number }[] = [];
+  for (const task of tasks) {
+    if (!task.remindAt) continue;
+    const [hour, minute] = task.remindAt.split(':').map(Number);
+    for (const day of days) {
+      const key = toKey(day);
+      if (!occursOn(task, key) || done.has(doneKey(task.id, key))) continue;
+      const date = new Date(day);
+      date.setHours(hour, minute, 0, 0);
+      if (date.getTime() <= Date.now()) continue;
+      pending.push({ date, title: task.title, taskId: task.id });
     }
+  }
+
+  pending.sort((a, b) => a.date.getTime() - b.date.getTime());
+  for (const p of pending.slice(0, MAX_PENDING)) {
+    await Notifications.scheduleNotificationAsync({
+      content: { title: p.title, body: 'Zamanı geldi', data: { taskId: p.taskId } },
+      trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: p.date },
+    });
   }
 }

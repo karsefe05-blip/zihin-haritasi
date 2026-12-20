@@ -26,7 +26,10 @@ export function TaskRow({ task, node, done, onToggle, onEdit }: Props) {
           <View style={styles.meta}>
             {node && (
               <View style={[styles.chip, { backgroundColor: node.color + '22' }]}>
-                <Text style={[styles.chipText, { color: node.color }]}>{node.title}</Text>
+                <Text style={[styles.chipText, { color: node.color }]}>
+                  {node.icon ? `${node.icon} ` : ''}
+                  {node.title}
+                </Text>
               </View>
             )}
             {!!task.remindAt && <Text style={styles.metaText}>⏰ {task.remindAt}</Text>}

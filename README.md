@@ -28,5 +28,5 @@ iPhone'da **Expo Go** uygulamasıyla terminaldeki QR kodu okut.
 
 ## Sonraki adımlar
 
-- Haritada yakınlaştırma / kaydırma
+- Haritada yakınlaştırma / kaydırma (yapıldı)
 - Hesap ve cihazlar arası senkron (sonraya bırakıldı)
