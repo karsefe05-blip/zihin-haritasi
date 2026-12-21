@@ -1,25 +1,45 @@
 import { useFocusEffect } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useCallback, useState } from 'react';
-import { getCompletions, getLinks, getNodes, getTasks, setCompleted } from '../db/db';
+import {
+  getCompletions,
+  getContacts,
+  getLinks,
+  getNodes,
+  getPeople,
+  getTasks,
+  setCompleted,
+  setContact,
+} from '../db/db';
 import { syncReminders } from '../lib/notifications';
 import { doneKey } from '../lib/recurrence';
-import type { MapLink, MapNode, Task } from '../lib/types';
+import type { Contacts, MapLink, MapNode, Person, Task } from '../lib/types';
 
-/** Düğümleri, çağrışım oklarını, görevleri ve [from, to] aralığındaki tamamlananları yükler; sekmeye her dönüşte tazeler. */
+/** Düğümleri, çağrışım oklarını, görevleri, kişileri ve [from, to] aralığındaki tamamlananları yükler; sekmeye her dönüşte tazeler. */
 export function useAppData(from: string, to: string) {
   const db = useSQLiteContext();
   const [nodes, setNodes] = useState<MapNode[]>([]);
   const [links, setLinks] = useState<MapLink[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [done, setDone] = useState<Set<string>>(new Set());
+  const [people, setPeople] = useState<Person[]>([]);
+  const [contacts, setContacts] = useState<Contacts>(new Map());
 
   const reload = useCallback(async () => {
-    const [n, l, t, d] = await Promise.all([getNodes(db), getLinks(db), getTasks(db), getCompletions(db, from, to)]);
+    const [n, l, t, d, p, c] = await Promise.all([
+      getNodes(db),
+      getLinks(db),
+      getTasks(db),
+      getCompletions(db, from, to),
+      getPeople(db),
+      getContacts(db),
+    ]);
     setNodes(n);
     setLinks(l);
     setTasks(t);
     setDone(d);
+    setPeople(p);
+    setContacts(c);
   }, [db, from, to]);
 
   useFocusEffect(
@@ -45,5 +65,15 @@ export function useAppData(from: string, to: string) {
     [db, done],
   );
 
-  return { db, nodes, links, tasks, done, reload, toggle };
+  /** O gün kişiyle görüşüldü ya da (yanlışlıkla basıldıysa) görüşülmedi olarak işaretler. */
+  const toggleContact = useCallback(
+    async (personId: number, date: string) => {
+      await setContact(db, personId, date, !contacts.get(personId)?.includes(date));
+      setContacts(await getContacts(db));
+      syncReminders(db);
+    },
+    [db, contacts],
+  );
+
+  return { db, nodes, links, tasks, done, people, contacts, reload, toggle, toggleContact };
 }

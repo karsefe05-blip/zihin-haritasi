@@ -30,6 +30,7 @@ export default function RootLayout() {
         <Tabs.Screen name="index" options={{ title: 'Bugün', tabBarIcon: icon('☀️') }} />
         <Tabs.Screen name="week" options={{ title: 'Hafta', tabBarIcon: icon('🗓️') }} />
         <Tabs.Screen name="map" options={{ title: 'Zihin Haritası', tabBarLabel: 'Harita', tabBarIcon: icon('🧠') }} />
+        <Tabs.Screen name="people" options={{ title: 'Kişiler', tabBarIcon: icon('👫') }} />
       </Tabs>
     </SQLiteProvider>
   );

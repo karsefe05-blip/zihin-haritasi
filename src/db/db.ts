@@ -1,8 +1,6 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { doneKey } from '../lib/recurrence';
-import type { MapLink, MapNode, Repeat, Task } from '../lib/types';
-
-export const NODE_COLORS = ['#5B6CFF', '#F2994A', '#27AE60', '#EB5757', '#9B51E0', '#2D9CDB', '#F2C94C'];
+import type { Contacts, MapLink, MapNode, Person, Repeat, Task } from '../lib/types';
 
 /** Uygulama açılışında çalışır; şema sürümünü PRAGMA user_version ile tutar. */
 export async function migrate(db: SQLiteDatabase): Promise<void> {
@@ -56,6 +54,25 @@ export async function migrate(db: SQLiteDatabase): Promise<void> {
       );
       PRAGMA user_version = 3;
     `);
+  }
+
+  if (version < 4) {
+    await db.withTransactionAsync(() =>
+      db.execAsync(`
+        CREATE TABLE people (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          name TEXT NOT NULL,
+          node_id INTEGER REFERENCES nodes(id) ON DELETE SET NULL,
+          interval_days INTEGER NOT NULL
+        );
+        CREATE TABLE contacts (
+          person_id INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+          date TEXT NOT NULL,
+          PRIMARY KEY (person_id, date)
+        );
+        PRAGMA user_version = 4;
+      `),
+    );
   }
 }
 
@@ -111,6 +128,17 @@ export async function setNodeIcon(db: SQLiteDatabase, id: number, icon: string |
   await db.runAsync('UPDATE nodes SET icon = ? WHERE id = ?', icon, id);
 }
 
+/** Rengi dala ve altındaki bütün dallara verir: Buzan'da alt dallar ana dalın rengini taşır. */
+export async function setBranchColor(db: SQLiteDatabase, id: number, color: string): Promise<void> {
+  await db.runAsync(
+    `WITH RECURSIVE sub(id) AS (
+       SELECT ? UNION SELECT n.id FROM nodes n JOIN sub ON n.parent_id = sub.id
+     )
+     UPDATE nodes SET color = ? WHERE id IN (SELECT id FROM sub)`,
+    id, color,
+  );
+}
+
 export async function getLinks(db: SQLiteDatabase): Promise<MapLink[]> {
   const rows = await db.getAllAsync<{ from_id: number; to_id: number }>('SELECT from_id, to_id FROM links');
   return rows.map((r) => ({ fromId: r.from_id, toId: r.to_id }));
@@ -127,7 +155,7 @@ export async function toggleLink(db: SQLiteDatabase, fromId: number, toId: numbe
   return true;
 }
 
-/** Alt dallar da silinir; bağlı görevler kalır ama bağlantısız olur. */
+/** Alt dallar da silinir; bağlı görevler ve kişiler kalır ama bağlantısız olur. */
 export async function deleteNode(db: SQLiteDatabase, id: number): Promise<void> {
   await db.runAsync('DELETE FROM nodes WHERE id = ? AND parent_id IS NOT NULL', id);
 }
@@ -178,4 +206,58 @@ export async function setCompleted(db: SQLiteDatabase, taskId: number, date: str
   } else {
     await db.runAsync('DELETE FROM completions WHERE task_id = ? AND date = ?', taskId, date);
   }
+}
+
+export async function getPeople(db: SQLiteDatabase): Promise<Person[]> {
+  const rows = await db.getAllAsync<{ id: number; name: string; node_id: number | null; interval_days: number }>(
+    'SELECT * FROM people ORDER BY id',
+  );
+  return rows.map((r) => ({ id: r.id, name: r.name, nodeId: r.node_id, intervalDays: r.interval_days }));
+}
+
+export async function addPerson(db: SQLiteDatabase, person: Omit<Person, 'id'>): Promise<number> {
+  const res = await db.runAsync(
+    'INSERT INTO people (name, node_id, interval_days) VALUES (?, ?, ?)',
+    person.name, person.nodeId, person.intervalDays,
+  );
+  return res.lastInsertRowId;
+}
+
+export async function updatePerson(db: SQLiteDatabase, person: Person): Promise<void> {
+  await db.runAsync(
+    'UPDATE people SET name = ?, node_id = ?, interval_days = ? WHERE id = ?',
+    person.name, person.nodeId, person.intervalDays, person.id,
+  );
+}
+
+/** Kişinin görüşme kayıtları da silinir. */
+export async function deletePerson(db: SQLiteDatabase, id: number): Promise<void> {
+  await db.runAsync('DELETE FROM people WHERE id = ?', id);
+}
+
+export async function getContacts(db: SQLiteDatabase): Promise<Contacts> {
+  const rows = await db.getAllAsync<{ person_id: number; date: string }>(
+    'SELECT person_id, date FROM contacts ORDER BY date',
+  );
+  const out: Contacts = new Map();
+  for (const r of rows) {
+    const list = out.get(r.person_id);
+    if (list) list.push(r.date);
+    else out.set(r.person_id, [r.date]);
+  }
+  return out;
+}
+
+export async function setContact(db: SQLiteDatabase, personId: number, date: string, met: boolean): Promise<void> {
+  if (met) {
+    await db.runAsync('INSERT OR IGNORE INTO contacts (person_id, date) VALUES (?, ?)', personId, date);
+  } else {
+    await db.runAsync('DELETE FROM contacts WHERE person_id = ? AND date = ?', personId, date);
+  }
+}
+
+/** Son görüşme tarihini düzeltir: daha sonraki kayıtlar yanlış sayılıp silinir, önceki geçmiş kalır. */
+export async function setLastContact(db: SQLiteDatabase, personId: number, date: string): Promise<void> {
+  await db.runAsync('DELETE FROM contacts WHERE person_id = ? AND date > ?', personId, date);
+  await setContact(db, personId, date, true);
 }

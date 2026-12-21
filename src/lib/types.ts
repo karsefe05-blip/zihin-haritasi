@@ -31,3 +31,15 @@ export interface Task {
   /** HH:MM, görevin olduğu günlerde bu saatte bildirim gelir. Yoksa null. */
   remindAt: string | null;
 }
+
+/** Görüşmeyi unutmak istemediğin kişi. İsteğe bağlı olarak haritada bir dala bağlıdır. */
+export interface Person {
+  id: number;
+  name: string;
+  nodeId: number | null;
+  /** En geç kaç günde bir görüşüleceği. */
+  intervalDays: number;
+}
+
+/** Kişi id'si → görüşülen günler (YYYY-MM-DD), eskiden yeniye. */
+export type Contacts = Map<number, string[]>;

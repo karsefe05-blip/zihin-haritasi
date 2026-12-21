@@ -1,49 +1,71 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, LayoutChangeEvent, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, G, Line, Path } from 'react-native-svg';
+import { ColorPicker } from '../components/ColorPicker';
 import { Draggable } from '../components/Draggable';
 import { IconPicker } from '../components/IconPicker';
+import { PersonRow } from '../components/PersonRow';
+import { StarterPicker, STARTERS, type Starter } from '../components/StarterPicker';
 import { TaskRow } from '../components/TaskRow';
-import { addNode, deleteNode, moveNode, NODE_COLORS, renameNode, setNodeIcon, toggleLink } from '../db/db';
+import { addNode, deleteNode, moveNode, renameNode, setBranchColor, setNodeIcon, toggleLink } from '../db/db';
 import { useAppData } from '../hooks/useAppData';
-import { usePanZoom } from '../hooks/usePanZoom';
+import { usePanZoom, type ViewTransform } from '../hooks/usePanZoom';
+import { usePersonEditor } from '../hooks/usePersonEditor';
 import { useTaskEditor } from '../hooks/useTaskEditor';
 import { startOfWeek, toKey, weekKeys } from '../lib/dates';
 import {
   branchPath,
   labelCenter,
   layoutMap,
+  LEAF_FONT,
   linkShape,
   placeChild,
+  placeLeaves,
   ringSegments,
   ROOT_R,
-  TASK_FONT,
-  taskLeaves,
   type NodeLayout,
   type Pt,
 } from '../lib/mindmap';
+import { personStatus } from '../lib/people';
 import { nodeProgress, subtreeIds } from '../lib/progress';
 import { doneKey, occursOn } from '../lib/recurrence';
-import { colors } from '../lib/theme';
-import type { Task } from '../lib/types';
+import { colors, inkOf, NODE_COLORS } from '../lib/theme';
 
-/** Haritada gösterilen bir görevin bugünkü durumu. */
-type TaskInfo = { task: Task; active: boolean; isDone: boolean; text: string };
+/** Haritanın en ince uç dalı: bir görev ya da bir kişi. */
+type LeafInfo = {
+  key: string;
+  nodeId: number;
+  text: string;
+  opacity: number;
+  struck: boolean;
+  onPress: () => void;
+  onLongPress: () => void;
+};
 
 const ROOT_LABEL_W = 170;
+/** Tamamlananlar bu haftanın başından itibaren yüklenir; ileri tarihli bir görev erken bitirilmiş olabilir. */
+const FAR_FUTURE = '9999-12-31';
+
+/** Hiçbir ana dalın kullanmadığı ilk renk; hepsi kullanıldıysa baştan başlar. */
+const freeColor = (used: string[]) => NODE_COLORS.find((c) => !used.includes(c)) ?? NODE_COLORS[used.length % NODE_COLORS.length];
 
 export default function MapScreen() {
   const days = useMemo(() => weekKeys(startOfWeek(new Date())), []);
   const today = toKey(new Date());
-  const { db, nodes, links, tasks, done, reload, toggle } = useAppData(days[0], days[6]);
+  const { db, nodes, links, tasks, done, people, contacts, reload, toggle, toggleContact } = useAppData(days[0], FAR_FUTURE);
   const { editor, openNew, openEdit } = useTaskEditor(db, nodes, reload);
+  const { personEditor, openNewPerson, openEditPerson } = usePersonEditor(db, nodes, contacts, reload);
   const [dragPos, setDragPos] = useState<Record<number, Pt>>({});
   const [selectedId, setSelectedId] = useState<number | null>(null);
   /** Çağrışım oku çizilirken okun çıktığı dal. */
   const [linkFrom, setLinkFrom] = useState<number | null>(null);
   const [iconFor, setIconFor] = useState<number | null>(null);
+  const [colorFor, setColorFor] = useState<number | null>(null);
+  const [starterOpen, setStarterOpen] = useState(false);
   const [canvas, setCanvas] = useState<{ w: number; h: number } | null>(null);
-  const [showTasks, setShowTasks] = useState(true);
+  const [showLeaves, setShowLeaves] = useState(true);
+  /** Artınca harita, yeni dallar çizildikten sonra ekrana sığdırılır. */
+  const [fitRequest, setFitRequest] = useState(0);
   const pz = usePanZoom(() => {
     setSelectedId(null);
     setLinkFrom(null);
@@ -57,24 +79,48 @@ export default function MapScreen() {
   const progressOf = (id: number) => nodeProgress(id, nodes, tasks, done, days);
   const byId = new Map(placed.map((n) => [n.id, n]));
 
-  // Görevler haritanın en ince uç dalları olarak görünür. Tekrar edenler hep, tek seferlikler
-  // bu haftadan itibaren gösterilir; geçmiş haftalardan kalanlar haritayı kalabalıklaştırmasın.
-  const taskInfo: TaskInfo[] = tasks
+  // Dala bağlı görevler. Tekrar edenler hep, tek seferlikler bu haftadan itibaren gösterilir;
+  // geçmiş haftalardan kalanlar haritayı kalabalıklaştırmasın.
+  const taskInfo = tasks
     .filter((t) => t.nodeId !== null && (t.repeat !== 'none' || t.startDate >= days[0]))
-    .map((t) => {
-      const active = occursOn(t, today);
-      const isDone = done.has(doneKey(t.id, t.repeat === 'none' ? t.startDate : today));
-      const glyph = isDone ? '✓' : active ? '○' : '·';
-      return { task: t, active, isDone, text: `${glyph} ${t.title}` };
+    .map((task) => {
+      // Tek seferlik görev hangi gün işaretlenirse işaretlensin kendi gününe yazılır.
+      const day = task.repeat === 'none' ? task.startDate : today;
+      return { task, day, active: occursOn(task, today), isDone: done.has(doneKey(task.id, day)) };
     });
-  const infoById = new Map(taskInfo.map((i) => [i.task.id, i]));
-  const leaves = showTasks
-    ? taskLeaves(layout, taskInfo.map((i) => ({ id: i.task.id, nodeId: i.task.nodeId!, text: i.text })))
-    : [];
-  const leafOpacity = (i: TaskInfo) => (i.isDone ? 0.45 : i.active ? 1 : 0.55);
+  const personInfo = people
+    .filter((p) => p.nodeId !== null)
+    .map((person) => ({ person, status: personStatus(person, contacts.get(person.id), today) }));
+
+  // Görevler ve kişiler haritanın en ince uç dalları olarak görünür.
+  const leafInfo: LeafInfo[] = [
+    ...taskInfo.map(({ task, active, isDone }) => ({
+      key: `t${task.id}`,
+      nodeId: task.nodeId!,
+      text: `${isDone ? '✓' : active ? '○' : '·'} ${task.title}`,
+      opacity: isDone ? 0.5 : active ? 1 : 0.6,
+      struck: isDone,
+      onPress: () => (active ? toggle(task.id, today) : openEdit(task)),
+      onLongPress: () => openEdit(task),
+    })),
+    ...personInfo.map(({ person, status }) => ({
+      key: `p${person.id}`,
+      nodeId: person.nodeId!,
+      text: `${status.metToday ? '✓' : status.due ? '📞' : '👤'} ${person.name}`,
+      opacity: status.due ? 1 : 0.6,
+      struck: false,
+      onPress: () => (status.due || status.metToday ? toggleContact(person.id, today) : openEditPerson(person)),
+      onLongPress: () => openEditPerson(person),
+    })),
+  ];
+  const leafByKey = new Map(leafInfo.map((i) => [i.key, i]));
+  const leaves = showLeaves ? placeLeaves(layout, leafInfo) : [];
+
+  /** Panel açılınca haritanın kaydırıldığı eski yer ve o sıradaki elle oynatma sayısı. */
+  const nudge = useRef<{ back: ViewTransform; gestures: number } | null>(null);
 
   /** Bütün haritayı ekrana sığdırır. */
-  const fit = () => {
+  const fit = (animated = true) => {
     if (!canvas || !root) return;
     let minX = root.x - ROOT_LABEL_W / 2;
     let maxX = root.x + ROOT_LABEL_W / 2;
@@ -90,7 +136,7 @@ export default function MapScreen() {
     for (const f of leaves) {
       minX = Math.min(minX, f.start.x, f.end.x);
       maxX = Math.max(maxX, f.start.x, f.end.x);
-      minY = Math.min(minY, f.start.y - TASK_FONT * 1.5);
+      minY = Math.min(minY, f.start.y - LEAF_FONT * 1.5);
       maxY = Math.max(maxY, f.start.y + 4);
     }
     const pad = 24;
@@ -98,7 +144,8 @@ export default function MapScreen() {
       Math.max(Math.min((canvas.w - 2 * pad) / (maxX - minX), (canvas.h - 2 * pad) / (maxY - minY)), 0.35),
       1.2,
     );
-    pz.setView({
+    nudge.current = null;
+    (animated ? pz.animateTo : pz.setView)({
       s: scale,
       tx: canvas.w / 2 - ((minX + maxX) / 2) * scale,
       ty: canvas.h / 2 - ((minY + maxY) / 2) * scale,
@@ -110,9 +157,47 @@ export default function MapScreen() {
   useEffect(() => {
     if (!fitted.current && canvas && root) {
       fitted.current = true;
-      fit();
+      fit(false);
     }
   });
+
+  // Panel açılınca harita alanı kısalır; seçili dal panelin arkasında kalmasın diye görünen alana kaydırılır.
+  // Seçim kalkınca, bu arada harita elle oynatılmadıysa eski yerine döner.
+  useEffect(() => {
+    if (!canvas) return;
+    if (nudge.current && nudge.current.gestures !== pz.gestures.current) nudge.current = null;
+    if (!selected) {
+      if (nudge.current) pz.animateTo(nudge.current.back);
+      nudge.current = null;
+      return;
+    }
+    const v = pz.settled();
+    const { start, end, font, depth } = selected;
+    const isRoot = depth === 0;
+    const left = v.tx + v.s * (Math.min(start.x, end.x) - (isRoot ? ROOT_R : 0));
+    const right = v.tx + v.s * (Math.max(start.x, end.x) + (isRoot ? ROOT_R : 0));
+    const top = v.ty + v.s * (start.y - (isRoot ? ROOT_R : font * 1.5));
+    const bottom = v.ty + v.s * (start.y + (isRoot ? ROOT_R + 28 : 10));
+    const pad = 16;
+    const dx = left < pad ? pad - left : right > canvas.w - pad ? canvas.w - pad - right : 0;
+    // Üstte köşe düğmeleri var. Dal görünmüyorsa kenara değil ortaya alınır ki çevresi de görünsün.
+    const dy = top < 52 || bottom > canvas.h - pad ? canvas.h / 2 - (top + bottom) / 2 : 0;
+    if (dx === 0 && dy === 0) return;
+    nudge.current ??= { back: v, gestures: pz.gestures.current };
+    pz.animateTo({ s: v.s, tx: v.tx + dx, ty: v.ty + dy });
+  }, [selectedId, canvas]);
+
+  useEffect(() => {
+    if (fitRequest > 0) fit();
+  }, [fitRequest]);
+
+  // Harita ilk kez boş açıldıysa hazır dalları öner.
+  const checkedEmpty = useRef(false);
+  useEffect(() => {
+    if (checkedEmpty.current || nodes.length === 0) return;
+    checkedEmpty.current = true;
+    if (nodes.length === 1) setStarterOpen(true);
+  }, [nodes]);
 
   const onMove = (id: number, x: number, y: number) => setDragPos((p) => ({ ...p, [id]: { x, y } }));
   const onDrop = async (id: number, x: number, y: number) => {
@@ -136,14 +221,13 @@ export default function MapScreen() {
     setSelectedId(id);
   };
 
-  /** Bugünkü göreve dokununca yapıldı/yapılmadı olur; bugün günü olmayan görevde düzenleme açılır. */
-  const onPressTask = (info: TaskInfo) => {
-    if (linkFrom !== null) {
-      setLinkFrom(null);
-      return;
-    }
-    if (info.active) toggle(info.task.id, today);
-    else openEdit(info.task);
+  /**
+   * Bugünkü göreve dokununca yapıldı, zamanı gelen kişiye dokununca görüşüldü olur (yeniden dokununca geri alınır).
+   * Bugün işi olmayanda düzenleme açılır. Oklar uç dallara bağlanmaz.
+   */
+  const onPressLeaf = (info: LeafInfo) => {
+    if (linkFrom !== null) setLinkFrom(null);
+    else info.onPress();
   };
 
   /**
@@ -179,18 +263,31 @@ export default function MapScreen() {
     if (!selected) return;
     const parent = selected.node;
     askTitle('Yeni dal', `"${parent.title}" dalına tek bir anahtar kelime`, '', true, async (title) => {
-      const siblings = placed.filter((n) => n.parentId === parent.id);
-      const pos = placeChild(selected, siblings.length);
-      let color = parent.color;
-      if (selected.depth === 0) {
-        // Her ana dal kendi rengini alır; alt dallar ana dalın rengini sürdürür.
-        const used = new Set(siblings.map((n) => n.color));
-        color = NODE_COLORS.find((c) => !used.has(c)) ?? NODE_COLORS[siblings.length % NODE_COLORS.length];
-      }
+      const pos = placeChild(selected, occupied);
+      // Her ana dal kendi rengini alır; alt dallar ana dalın rengini sürdürür.
+      const color = selected.depth === 0 ? freeColor(mainColors) : parent.color;
       const id = await addNode(db, { title, parentId: parent.id, x: pos.x, y: pos.y, color, icon: null });
       await reload();
       setSelectedId(id);
     });
+  };
+
+  const addStarters = async (items: Starter[]) => {
+    setStarterOpen(false);
+    if (!rootL) return;
+    const taken = [...occupied];
+    const used = [...mainColors];
+    await db.withTransactionAsync(async () => {
+      for (const { title, icon } of items) {
+        const pos = placeChild(rootL, taken);
+        const color = freeColor(used);
+        taken.push(pos);
+        used.push(color);
+        await addNode(db, { title, icon, parentId: rootL.node.id, x: pos.x, y: pos.y, color });
+      }
+    });
+    await reload();
+    setFitRequest((n) => n + 1);
   };
 
   const rename = () => {
@@ -208,7 +305,7 @@ export default function MapScreen() {
     const count = subtreeIds(n.id, nodes).size - 1;
     Alert.alert(
       'Dalı sil',
-      `"${n.title}"${count > 0 ? ` ve altındaki ${count} dal` : ''} silinsin mi? Bağlı görevler silinmez, bağlantısız kalır.`,
+      `"${n.title}"${count > 0 ? ` ve altındaki ${count} dal` : ''} silinsin mi? Bağlı görevler ve kişiler silinmez, bağlantısız kalır.`,
       [
         { text: 'Vazgeç', style: 'cancel' },
         {
@@ -231,14 +328,30 @@ export default function MapScreen() {
     reload();
   };
 
+  const pickColor = async (color: string) => {
+    if (colorFor === null) return;
+    await setBranchColor(db, colorFor, color);
+    setColorFor(null);
+    reload();
+  };
+
   const rootL = root ? layout.get(root.id) : undefined;
   const branches = [...layout.values()].filter((l) => l.depth > 0);
+  const occupied = branches.map((l) => l.start);
+  const mainBranches = branches.filter((l) => l.depth === 1).map((l) => l.node);
+  const mainColors = mainBranches.map((n) => n.color);
   const ring = ringSegments(layout, NODE_COLORS);
+  const starters = STARTERS.filter(
+    (o) => !mainBranches.some((n) => n.title.toLocaleLowerCase('tr') === o.title.toLocaleLowerCase('tr')),
+  );
 
-  const linked = selected ? tasks.filter((t) => t.nodeId !== null && subtreeIds(selected.node.id, nodes).has(t.nodeId)) : [];
+  const inSelected = selected ? subtreeIds(selected.node.id, nodes) : new Set<number>();
+  const linkedTasks = taskInfo.filter((i) => inSelected.has(i.task.nodeId!));
+  const linkedPeople = personInfo.filter((i) => inSelected.has(i.person.nodeId!));
   const selProgress = selected ? progressOf(selected.node.id) : null;
   const linkFromNode = linkFrom !== null ? byId.get(linkFrom) : undefined;
   const iconNode = iconFor !== null ? byId.get(iconFor) : undefined;
+  const colorNode = colorFor !== null ? byId.get(colorFor) : undefined;
 
   return (
     <View style={styles.container}>
@@ -260,7 +373,7 @@ export default function MapScreen() {
             {leaves.map((f) => {
               const color = byId.get(f.nodeId)?.color ?? colors.primary;
               return (
-                <G key={`t${f.id}`} opacity={leafOpacity(infoById.get(f.id)!)}>
+                <G key={f.key} opacity={leafByKey.get(f.key)!.opacity}>
                   <Path d={f.path} stroke={color} strokeWidth={1.4} strokeLinecap="round" fill="none" />
                   <Line
                     x1={f.start.x}
@@ -302,30 +415,30 @@ export default function MapScreen() {
         </Svg>
 
         {leaves.map((f) => {
-          const info = infoById.get(f.id)!;
+          const info = leafByKey.get(f.key)!;
           return (
             <Pressable
-              key={`t${f.id}`}
-              onPress={() => onPressTask(info)}
-              onLongPress={() => openEdit(info.task)}
+              key={f.key}
+              onPress={() => onPressLeaf(info)}
+              onLongPress={info.onLongPress}
               style={{
                 position: 'absolute',
                 left: tx + s * (f.dir > 0 ? f.start.x : f.start.x - f.width),
-                top: ty + s * (f.start.y - TASK_FONT * 1.45),
+                top: ty + s * (f.start.y - LEAF_FONT * 1.45),
                 width: s * f.width,
-                opacity: leafOpacity(info),
+                opacity: info.opacity,
               }}
             >
               <Text
                 allowFontScaling={false}
                 numberOfLines={1}
                 style={{
-                  fontSize: TASK_FONT * s,
-                  lineHeight: TASK_FONT * 1.4 * s,
-                  color: byId.get(f.nodeId)?.color ?? colors.primary,
+                  fontSize: LEAF_FONT * s,
+                  lineHeight: LEAF_FONT * 1.4 * s,
+                  color: inkOf(byId.get(f.nodeId)?.color ?? colors.primary),
                   fontWeight: '600',
                   textAlign: f.dir > 0 ? 'left' : 'right',
-                  textDecorationLine: info.isDone ? 'line-through' : 'none',
+                  textDecorationLine: info.struck ? 'line-through' : 'none',
                 }}
               >
                 {info.text}
@@ -365,7 +478,7 @@ export default function MapScreen() {
                 style={{
                   fontSize: l.font * s,
                   lineHeight: l.font * 1.4 * s,
-                  color: l.node.color,
+                  color: inkOf(l.node.color),
                   fontWeight: l.depth === 1 ? '800' : l.depth === 2 ? '700' : '600',
                 }}
               >
@@ -425,7 +538,9 @@ export default function MapScreen() {
         ) : (
           !selected && (
             <Text style={styles.hint}>
-              Dala dokun · sürükle · iki parmakla yakınlaştır
+              {nodes.length === 1
+                ? 'Merkeze dokunup ana dallarını ekle'
+                : 'Dala dokun · sürükle · iki parmakla yakınlaştır'}
               {leaves.length > 0 ? '\nGöreve dokun: yapıldı ✓ · basılı tut: düzenle' : ''}
             </Text>
           )
@@ -433,10 +548,10 @@ export default function MapScreen() {
 
         {!linkFromNode && (
           <>
-            <Pressable style={[styles.corner, { left: 8 }]} onPress={() => setShowTasks((v) => !v)}>
-              <Text style={styles.cornerText}>{showTasks ? '☑' : '☐'} Görevler</Text>
+            <Pressable style={[styles.corner, { left: 8 }]} onPress={() => setShowLeaves((v) => !v)}>
+              <Text style={styles.cornerText}>{showLeaves ? '☑' : '☐'} Görev ve kişiler</Text>
             </Pressable>
-            <Pressable style={[styles.corner, { right: 8 }]} onPress={fit}>
+            <Pressable style={[styles.corner, { right: 8 }]} onPress={() => fit()}>
               <Text style={styles.cornerText}>⤢ Sığdır</Text>
             </Pressable>
           </>
@@ -445,7 +560,7 @@ export default function MapScreen() {
 
       {selected && selProgress && (
         <View style={styles.panel}>
-          <Text style={[styles.panelTitle, { color: selected.depth === 0 ? colors.text : selected.node.color }]}>
+          <Text style={[styles.panelTitle, { color: selected.depth === 0 ? colors.text : inkOf(selected.node.color) }]}>
             {selected.node.icon ? `${selected.node.icon} ` : ''}
             {selected.node.title}
           </Text>
@@ -457,20 +572,37 @@ export default function MapScreen() {
           <View style={styles.actions}>
             <Action label="+ Alt dal" onPress={addChild} />
             <Action label="+ Görev" onPress={() => openNew(today, selected.node.id)} />
+            <Action label="+ Kişi" onPress={() => openNewPerson(selected.node.id)} />
             <Action label="Adlandır" onPress={rename} />
             <Action label="Simge" onPress={() => setIconFor(selected.node.id)} />
+            {selected.depth === 1 && <Action label="Renk" onPress={() => setColorFor(selected.node.id)} />}
             <Action label="Ok çiz" onPress={() => setLinkFrom(selected.node.id)} />
+            {selected.depth === 0 && starters.length > 0 && (
+              <Action label="Hazır dallar" onPress={() => setStarterOpen(true)} />
+            )}
             {selected.depth > 0 && <Action label="Sil" onPress={remove} danger />}
           </View>
           <ScrollView style={{ maxHeight: 180 }}>
-            {linked.map((t) => (
+            {linkedTasks.map(({ task, day, isDone }) => (
               <TaskRow
-                key={t.id}
-                task={t}
-                node={t.nodeId !== null ? byId.get(t.nodeId) : undefined}
-                done={done.has(doneKey(t.id, today))}
-                onToggle={() => toggle(t.id, today)}
-                onEdit={() => openEdit(t)}
+                key={`t${task.id}`}
+                task={task}
+                node={byId.get(task.nodeId!)}
+                done={isDone}
+                // Bugün günü olmayan tekrarlı görev işaretlenemez; kaydı hiçbir güne sayılmazdı.
+                onToggle={() => (occursOn(task, day) ? toggle(task.id, day) : openEdit(task))}
+                onEdit={() => openEdit(task)}
+              />
+            ))}
+            {linkedPeople.map(({ person, status }) => (
+              <PersonRow
+                key={`p${person.id}`}
+                person={person}
+                status={status}
+                today={today}
+                node={byId.get(person.nodeId!)}
+                onToggle={() => toggleContact(person.id, today)}
+                onEdit={() => openEditPerson(person)}
               />
             ))}
           </ScrollView>
@@ -484,7 +616,16 @@ export default function MapScreen() {
         onPick={pickIcon}
         onClose={() => setIconFor(null)}
       />
+      <ColorPicker
+        visible={colorNode !== undefined}
+        current={colorNode?.color ?? null}
+        used={new Set(mainBranches.filter((n) => n.id !== colorFor).map((n) => n.color))}
+        onPick={pickColor}
+        onClose={() => setColorFor(null)}
+      />
+      <StarterPicker visible={starterOpen} options={starters} onAdd={addStarters} onClose={() => setStarterOpen(false)} />
       {editor}
+      {personEditor}
     </View>
   );
 }
@@ -538,7 +679,8 @@ const styles = StyleSheet.create({
   label: { position: 'absolute', alignItems: 'center' },
   root: { position: 'absolute', alignItems: 'center' },
   rootCircle: { alignItems: 'center', justifyContent: 'center' },
-  rootTitle: { fontWeight: '800', color: colors.text },
+  // Yarı saydam zemin: altına sürüklenen bir dal başlığın arkasından geçse de yazı okunur.
+  rootTitle: { fontWeight: '800', color: colors.text, backgroundColor: '#FFFFFFD9', borderRadius: 6, paddingHorizontal: 6, overflow: 'hidden' },
   hint: { position: 'absolute', bottom: 12, alignSelf: 'center', color: colors.muted, textAlign: 'center' },
   banner: {
     position: 'absolute',
@@ -576,7 +718,7 @@ const styles = StyleSheet.create({
   panelTitle: { fontSize: 20, fontWeight: '700' },
   panelSub: { color: colors.muted, marginTop: 2 },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginVertical: 12 },
-  action: { backgroundColor: colors.bg, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8 },
+  action: { backgroundColor: colors.bg, borderRadius: 10, paddingHorizontal: 11, paddingVertical: 8 },
   actionDanger: { backgroundColor: '#EB575715' },
   actionText: { color: colors.primary, fontWeight: '600' },
 });

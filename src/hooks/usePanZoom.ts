@@ -1,10 +1,11 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { PanResponder, type ViewInstance } from 'react-native';
 
 export type ViewTransform = { s: number; tx: number; ty: number };
 
 const MIN_SCALE = 0.35;
 const MAX_SCALE = 2.5;
+const ANIMATION_MS = 220;
 
 /**
  * Haritanın boş yerinde tek parmakla kaydırma, iki parmakla yakınlaştırma.
@@ -17,6 +18,40 @@ export function usePanZoom(onTap: () => void) {
   viewRef.current = view;
   const tapRef = useRef(onTap);
   tapRef.current = onTap;
+
+  /** Kullanıcının haritayı elle kaç kez oynattığı. */
+  const gestures = useRef(0);
+  const animation = useRef<{ frame: number; to: ViewTransform } | null>(null);
+  const stop = () => {
+    if (animation.current) cancelAnimationFrame(animation.current.frame);
+    animation.current = null;
+  };
+  useEffect(() => stop, []);
+
+  /** Haritayı yumuşakça yeni konumuna taşır. Kullanıcı dokunursa yarıda kalır. */
+  const animateTo = (to: ViewTransform) => {
+    stop();
+    const from = viewRef.current;
+    const began = Date.now();
+    const step = () => {
+      const p = Math.min(1, (Date.now() - began) / ANIMATION_MS);
+      const e = 1 - (1 - p) ** 3;
+      if (p === 1) {
+        animation.current = null;
+        setView(to);
+        return;
+      }
+      setView({
+        s: from.s + (to.s - from.s) * e,
+        tx: from.tx + (to.tx - from.tx) * e,
+        ty: from.ty + (to.ty - from.ty) * e,
+      });
+      animation.current = { frame: requestAnimationFrame(step), to };
+    };
+    step();
+  };
+  /** Haritanın durduğu ya da hareket hâlindeyse duracağı yer. */
+  const settled = () => animation.current?.to ?? viewRef.current;
 
   const ref = useRef<ViewInstance>(null);
   const origin = useRef({ x: 0, y: 0 });
@@ -42,6 +77,7 @@ export function usePanZoom(onTap: () => void) {
       onStartShouldSetPanResponder: () => true,
       onMoveShouldSetPanResponder: () => true,
       onPanResponderGrant: (e) => {
+        stop();
         g.mode = 'none';
         g.moved = false;
         g.start = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY };
@@ -63,6 +99,7 @@ export function usePanZoom(onTap: () => void) {
             g.s0 = v.s;
             g.t0 = { x: v.tx, y: v.ty };
             g.p0 = m;
+            gestures.current++;
             return;
           }
           const s = Math.min(Math.max((g.s0 * d) / g.d0, MIN_SCALE), MAX_SCALE);
@@ -79,6 +116,7 @@ export function usePanZoom(onTap: () => void) {
             g.t0 = { x: v.tx, y: v.ty };
             return;
           }
+          if (g.moved) gestures.current++;
           setView({ s: v.s, tx: g.t0.x + p.x - g.p0.x, ty: g.t0.y + p.y - g.p0.y });
         }
       },
@@ -88,5 +126,5 @@ export function usePanZoom(onTap: () => void) {
     }),
   ).current;
 
-  return { view, setView, ref, measure, panHandlers: responder.panHandlers };
+  return { view, setView, animateTo, settled, gestures, ref, measure, panHandlers: responder.panHandlers };
 }

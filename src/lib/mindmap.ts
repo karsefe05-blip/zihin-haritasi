@@ -28,11 +28,12 @@ export function fontSizeFor(depth: number): number {
   return FONT_SIZES[Math.min(depth, FONT_SIZES.length - 1)];
 }
 
-/** Yazının yaklaşık genişliği (ölçmeden; büyük harfler biraz daha geniş sayılır). */
+/** Yazının yaklaşık genişliği (ölçmeden; büyük harfler ve emojiler daha geniş sayılır). */
 export function textWidth(text: string, font: number): number {
   let w = 0;
   for (const ch of Array.from(text)) {
-    w += ch === ch.toUpperCase() && ch !== ch.toLowerCase() ? font * 0.68 : font * 0.56;
+    if (ch.codePointAt(0)! >= 0x1f000) w += font * 1.35;
+    else w += ch === ch.toUpperCase() && ch !== ch.toLowerCase() ? font * 0.68 : font * 0.56;
   }
   return w;
 }
@@ -185,46 +186,72 @@ export function linkShape(a: Pt, b: Pt, gapA: number, gapB: number): { path: str
   return { path: `M${f1(s.x)} ${f1(s.y)} Q${f1(c.x)} ${f1(c.y)} ${f1(e.x)} ${f1(e.y)}`, head };
 }
 
-/** Yeni dalın konumu: merkezin çevresine ışınsal, alt dallarda üst dalın ucundan dışa doğru. */
-export function placeChild(parent: NodeLayout, siblingCount: number): Pt {
+/**
+ * Ana dalların denendiği yerler: [açı, uzaklık]. 0 = sağ, 90 = aşağı.
+ * Merkezin tam altı boş bırakılır; orada başlık ve merkeze bağlı görevler durur.
+ */
+const MAIN_SPOTS = [
+  [-35, 150], [35, 150], [145, 150], [215, 150], [-80, 150], [-100, 150], [0, 150], [180, 150],
+  [45, 205], [135, 205], [-58, 200], [-122, 200],
+];
+
+/**
+ * Yeni dalın konumu: merkezin çevresine ışınsal, alt dallarda üst dalın ucundan dışa doğru.
+ * Sırayla denenen yerlerden boş olan ilki seçilir; böylece bir dal silinip yenisi eklenince
+ * ya da dallar sürüklenince yeni dal başka bir dalın üstüne binmez.
+ * @param occupied haritadaki dalların başlangıç noktaları
+ */
+export function placeChild(parent: NodeLayout, occupied: Pt[]): Pt {
+  const isFree = (p: Pt, gap: number) => occupied.every((o) => Math.hypot(o.x - p.x, o.y - p.y) >= gap);
+  let p: Pt = parent.end;
   if (parent.depth === 0) {
-    const angles = [-35, 35, 145, 215, -80, 80, 0, 180, 260, 100, -10, 190];
-    const a = (angles[siblingCount % angles.length] * Math.PI) / 180;
-    const r = 150 + Math.floor(siblingCount / angles.length) * 60;
-    return { x: parent.start.x + Math.cos(a) * r, y: parent.start.y + Math.sin(a) * r };
+    for (let ring = 0; ring < 6; ring++) {
+      for (const [deg, dist] of MAIN_SPOTS) {
+        const a = (deg * Math.PI) / 180;
+        const r = dist + ring * 80;
+        p = { x: parent.start.x + Math.cos(a) * r, y: parent.start.y + Math.sin(a) * r };
+        if (isFree(p, 45)) return p;
+      }
+    }
+    return p;
   }
-  const offsets = [-45, 45, 0, -90, 90, -135, 135];
-  const dy = offsets[siblingCount % offsets.length];
-  return { x: parent.end.x + parent.dir * 55, y: parent.end.y + dy };
+  for (let step = 0; step < 12; step++) {
+    for (const dy of step === 0 ? [-45, 45, 0] : [-45 * (step + 1), 45 * (step + 1)]) {
+      p = { x: parent.end.x + parent.dir * 55, y: parent.end.y + dy };
+      if (isFree(p, 30)) return p;
+    }
+  }
+  return p;
 }
 
-/** Görev dallarının yazı boyutu: haritanın en ince, en dıştaki dalları. */
-export const TASK_FONT = 12;
-const TASK_GAP = 20;
-const TASK_MAX_W = 170;
+/** Uç dalların (görev ve kişi) yazı boyutu: haritanın en ince, en dıştaki dalları. */
+export const LEAF_FONT = 12;
+const LEAF_GAP = 20;
+const LEAF_MAX_W = 170;
 
-export type TaskLeafInput = { id: number; nodeId: number; text: string };
+/** Görev ve kişi id'leri çakışabildiği için `key` ikisini ayırır: "t12", "p3". */
+export type LeafInput = { key: string; nodeId: number; text: string };
 
-export type TaskLeaf = {
-  id: number;
+export type Leaf = {
+  key: string;
   nodeId: number;
   dir: 1 | -1;
-  /** Görev yazısının başladığı nokta (ince dalın bittiği yer). */
+  /** Yazının başladığı nokta (ince dalın bittiği yer). */
   start: Pt;
   end: Pt;
   width: number;
-  /** Bağlı olduğu daldan görev yazısına uzanan ince dal. */
+  /** Bağlı olduğu daldan yazıya uzanan ince dal. */
   path: string;
 };
 
 /**
- * Görevleri bağlı oldukları dalın en ince uç dalları olarak yerleştirir.
- * - Görevler dalın ucundan yelpaze gibi açılır.
- * - Dalın alt dalları varsa görevler onların boş tarafına (hepsinin altına ya da üstüne) dizilir,
+ * Görevleri ve kişileri bağlı oldukları dalın en ince uç dalları olarak yerleştirir.
+ * - Uçlar dalın ucundan yelpaze gibi açılır.
+ * - Dalın alt dalları varsa uçlar onların boş tarafına (hepsinin altına ya da üstüne) dizilir,
  *   böylece alt dallarla üst üste binmez.
- * - Merkeze bağlı görevler merkezin başlığının altından sarkar.
+ * - Merkeze bağlı olanlar merkezin başlığının altından sarkar.
  */
-export function taskLeaves(layout: Map<number, NodeLayout>, tasks: TaskLeafInput[]): TaskLeaf[] {
+export function placeLeaves(layout: Map<number, NodeLayout>, inputs: LeafInput[]): Leaf[] {
   const childYs = new Map<number, number[]>();
   for (const l of layout.values()) {
     if (l.depth === 0 || l.node.parentId === null) continue;
@@ -233,20 +260,20 @@ export function taskLeaves(layout: Map<number, NodeLayout>, tasks: TaskLeafInput
     else childYs.set(l.node.parentId, [l.start.y]);
   }
 
-  const groups = new Map<number, TaskLeafInput[]>();
-  for (const t of tasks) {
+  const groups = new Map<number, LeafInput[]>();
+  for (const t of inputs) {
     if (!layout.has(t.nodeId)) continue;
     const g = groups.get(t.nodeId);
     if (g) g.push(t);
     else groups.set(t.nodeId, [t]);
   }
 
-  const out: TaskLeaf[] = [];
+  const out: Leaf[] = [];
   for (const [nodeId, items] of groups) {
     const l = layout.get(nodeId)!;
     const n = items.length;
     items.forEach((t, k) => {
-      const width = Math.min(textWidth(t.text, TASK_FONT) + 8, TASK_MAX_W);
+      const width = Math.min(textWidth(t.text, LEAF_FONT) + 8, LEAF_MAX_W);
       let dir: 1 | -1 = l.dir;
       let a: Pt;
       let b: Pt;
@@ -257,11 +284,11 @@ export function taskLeaves(layout: Map<number, NodeLayout>, tasks: TaskLeafInput
         const ys = childYs.get(nodeId);
         let y: number;
         if (!ys) {
-          y = a.y + (k - (n - 1) / 2) * TASK_GAP;
+          y = a.y + (k - (n - 1) / 2) * LEAF_GAP;
         } else if (ys.reduce((sum, v) => sum + v, 0) / ys.length <= a.y) {
-          y = Math.max(...ys, a.y) + 26 + k * TASK_GAP;
+          y = Math.max(...ys, a.y) + 26 + k * LEAF_GAP;
         } else {
-          y = Math.min(...ys, a.y) - 26 - k * TASK_GAP;
+          y = Math.min(...ys, a.y) - 26 - k * LEAF_GAP;
         }
         const dx = 28 + Math.abs(y - a.y) * 0.25;
         b = { x: a.x + dir * dx, y };
@@ -270,12 +297,12 @@ export function taskLeaves(layout: Map<number, NodeLayout>, tasks: TaskLeafInput
       } else {
         dir = 1;
         a = { x: l.start.x - 24, y: l.start.y + ROOT_R + 27 };
-        b = { x: a.x + dir * 18, y: a.y + 16 + k * TASK_GAP };
+        b = { x: a.x + dir * 18, y: a.y + 16 + k * LEAF_GAP };
         c1 = { x: a.x, y: a.y + (b.y - a.y) * 0.75 };
         c2 = { x: b.x - dir * 10, y: b.y };
       }
       out.push({
-        id: t.id,
+        key: t.key,
         nodeId,
         dir,
         start: b,

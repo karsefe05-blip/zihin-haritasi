@@ -20,6 +20,12 @@ export function addDays(d: Date, n: number): Date {
   return r;
 }
 
+/** a'dan b'ye kaç gün olduğu (b daha önceyse eksi). */
+export function daysBetween(a: string, b: string): number {
+  // Yaz saati geçişinde gün 23 ya da 25 saat olabilir; yuvarlamak bunu düzeltir.
+  return Math.round((fromKey(b).getTime() - fromKey(a).getTime()) / 86_400_000);
+}
+
 /** 0 = Pazartesi … 6 = Pazar */
 export function weekdayIndex(d: Date): number {
   return (d.getDay() + 6) % 7;

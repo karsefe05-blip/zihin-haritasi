@@ -1,5 +1,5 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { colors } from '../lib/theme';
+import { colors, inkOf } from '../lib/theme';
 import { describeRepeat } from '../lib/recurrence';
 import type { MapNode, Task } from '../lib/types';
 
@@ -26,7 +26,7 @@ export function TaskRow({ task, node, done, onToggle, onEdit }: Props) {
           <View style={styles.meta}>
             {node && (
               <View style={[styles.chip, { backgroundColor: node.color + '22' }]}>
-                <Text style={[styles.chipText, { color: node.color }]}>
+                <Text style={[styles.chipText, { color: inkOf(node.color) }]}>
                   {node.icon ? `${node.icon} ` : ''}
                   {node.title}
                 </Text>

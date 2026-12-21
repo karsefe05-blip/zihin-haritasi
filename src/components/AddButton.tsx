@@ -1,9 +1,9 @@
 import { Pressable, StyleSheet, Text } from 'react-native';
 import { colors } from '../lib/theme';
 
-export function AddButton({ onPress }: { onPress: () => void }) {
+export function AddButton({ label, onPress }: { label: string; onPress: () => void }) {
   return (
-    <Pressable style={styles.fab} onPress={onPress} accessibilityLabel="Görev ekle">
+    <Pressable style={styles.fab} onPress={onPress} accessibilityLabel={label}>
       <Text style={styles.plus}>+</Text>
     </Pressable>
   );
