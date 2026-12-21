@@ -346,8 +346,6 @@ export default function MapScreen() {
         })}
 
         {branches.map((l) => {
-          const p = progressOf(l.node.id);
-          const pct = p.total > 0 ? Math.round((p.done / p.total) * 100) : null;
           const on = l.node.id === selectedId || l.node.id === linkFrom;
           return (
             <Draggable
@@ -365,6 +363,8 @@ export default function MapScreen() {
                   left: tx + s * (l.dir > 0 ? l.start.x : l.start.x - l.width),
                   top: ty + s * (l.start.y - l.font * 1.45),
                   width: s * l.width,
+                  // Kelimenin altındaki çizgi de dokunma alanına girsin.
+                  paddingBottom: (l.w1 + 8) * s,
                   borderRadius: 8 * s,
                 },
                 on && { backgroundColor: l.node.color + '22' },
@@ -382,9 +382,6 @@ export default function MapScreen() {
               >
                 {l.node.icon ? `${l.node.icon} ` : ''}
                 {l.node.title}
-              </Text>
-              <Text allowFontScaling={false} style={[styles.pct, { fontSize: 10 * s, marginTop: (l.w1 + 4) * s }]}>
-                {pct !== null ? `%${pct}` : ' '}
               </Text>
             </Draggable>
           );
@@ -550,7 +547,6 @@ const styles = StyleSheet.create({
   container: { flex: 1 },
   canvas: { flex: 1, overflow: 'hidden', backgroundColor: '#fff' },
   label: { position: 'absolute', alignItems: 'center' },
-  pct: { color: colors.muted, fontWeight: '600' },
   root: { position: 'absolute', alignItems: 'center' },
   rootCircle: { alignItems: 'center', justifyContent: 'center' },
   rootTitle: { fontWeight: '800', color: colors.text },
