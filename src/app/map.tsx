@@ -12,7 +12,7 @@ import { useAppData } from '../hooks/useAppData';
 import { usePanZoom, type ViewTransform } from '../hooks/usePanZoom';
 import { usePersonEditor } from '../hooks/usePersonEditor';
 import { useTaskEditor } from '../hooks/useTaskEditor';
-import { startOfWeek, toKey, weekKeys } from '../lib/dates';
+import { fromKey, startOfWeek, toKey, weekKeys } from '../lib/dates';
 import {
   branchPath,
   labelCenter,
@@ -50,7 +50,8 @@ const FAR_FUTURE = '9999-12-31';
 const freeColor = (used: string[]) => NODE_COLORS.find((c) => !used.includes(c)) ?? NODE_COLORS[used.length % NODE_COLORS.length];
 
 export default function MapScreen() {
-  const days = useMemo(() => weekKeys(startOfWeek(new Date())), []);
+  const monday = toKey(startOfWeek(new Date()));
+  const days = useMemo(() => weekKeys(fromKey(monday)), [monday]);
   const today = toKey(new Date());
   const { db, nodes, links, tasks, done, people, contacts, reload, toggle, toggleContact } = useAppData(days[0], FAR_FUTURE);
   const { editor, openNew, openEdit } = useTaskEditor(db, nodes, reload);

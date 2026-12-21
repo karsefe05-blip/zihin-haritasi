@@ -1,6 +1,7 @@
 import { useFocusEffect } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { AppState } from 'react-native';
 import {
   getCompletions,
   getContacts,
@@ -15,7 +16,10 @@ import { syncReminders } from '../lib/notifications';
 import { doneKey } from '../lib/recurrence';
 import type { Contacts, MapLink, MapNode, Person, Task } from '../lib/types';
 
-/** Düğümleri, çağrışım oklarını, görevleri, kişileri ve [from, to] aralığındaki tamamlananları yükler; sekmeye her dönüşte tazeler. */
+/**
+ * Düğümleri, çağrışım oklarını, görevleri, kişileri ve [from, to] aralığındaki tamamlananları yükler.
+ * Sekmeye her dönüşte ve uygulama arka plandan her dönüşte tazeler.
+ */
 export function useAppData(from: string, to: string) {
   const db = useSQLiteContext();
   const [nodes, setNodes] = useState<MapNode[]>([]);
@@ -47,6 +51,14 @@ export function useAppData(from: string, to: string) {
       reload();
     }, [reload]),
   );
+
+  // iOS uygulamayı günlerce arka planda tutabilir. Dönünce ekran yeniden çizilsin ki "bugün" güncel olsun.
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') reload();
+    });
+    return () => sub.remove();
+  }, [reload]);
 
   const toggle = useCallback(
     async (taskId: number, date: string) => {

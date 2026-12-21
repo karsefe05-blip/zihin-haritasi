@@ -25,7 +25,7 @@ export default function TodayScreen() {
   const nodeById = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
   const toMeet = people
     .map((person) => ({ person, status: personStatus(person, contacts.get(person.id), today) }))
-    .filter(({ person, status }) => status.due || status.justMet || touched.has(person.id));
+    .filter(({ person, status }) => status.due || status.justMet || (status.metToday && touched.has(person.id)));
   /** Haritada yalnızca merkez var: uygulama yeni kurulmuş. */
   const mapIsEmpty = nodes.length === 1;
 

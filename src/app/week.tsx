@@ -18,7 +18,10 @@ const TABS: { value: Tab; label: string }[] = [
 
 export default function WeekScreen() {
   const [tab, setTab] = useState<Tab>('days');
-  const [weekStart, setWeekStart] = useState(() => startOfWeek(new Date()));
+  /** Bu haftadan kaç hafta ileride (+) ya da geride (−) olduğumuz. Yeni hafta başlayınca ekran da ilerler. */
+  const [offset, setOffset] = useState(0);
+  const monday = toKey(addDays(startOfWeek(new Date()), offset * 7));
+  const weekStart = useMemo(() => fromKey(monday), [monday]);
   const days = useMemo(() => weekKeys(weekStart), [weekStart]);
   // Değerlendirme önceki haftayla karşılaştırdığı için onun tamamlananları da yüklenir.
   const { db, nodes, tasks, done, people, contacts, reload, toggle } = useAppData(toKey(addDays(weekStart, -7)), days[6]);
@@ -29,13 +32,13 @@ export default function WeekScreen() {
   return (
     <View style={styles.container}>
       <View style={styles.nav}>
-        <Pressable onPress={() => setWeekStart(addDays(weekStart, -7))} hitSlop={12}>
+        <Pressable onPress={() => setOffset(offset - 1)} hitSlop={12}>
           <Text style={styles.arrow}>‹</Text>
         </Pressable>
         <Text style={styles.range}>
           {formatShort(weekStart)} – {formatShort(addDays(weekStart, 6))}
         </Text>
-        <Pressable onPress={() => setWeekStart(addDays(weekStart, 7))} hitSlop={12}>
+        <Pressable onPress={() => setOffset(offset + 1)} hitSlop={12}>
           <Text style={styles.arrow}>›</Text>
         </Pressable>
       </View>
