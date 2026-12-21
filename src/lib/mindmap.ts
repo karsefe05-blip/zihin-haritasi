@@ -288,12 +288,48 @@ export function taskLeaves(layout: Map<number, NodeLayout>, tasks: TaskLeafInput
   return out;
 }
 
-/** Merkez halkanın renkleri. Buzan merkez görselde en az üç renk ister. */
-export function centralColors(mainColors: string[], palette: string[]): string[] {
-  const uniq = Array.from(new Set(mainColors));
-  for (const c of palette) {
-    if (uniq.length >= 3) break;
-    if (!uniq.includes(c)) uniq.push(c);
+/**
+ * Merkez halkanın parçaları. Her ana dalın çıktığı yerde halka o dalın rengindedir;
+ * iki dal arasındaki sınır tam ortalarındadır. Dal sürüklenince parçası da onunla döner.
+ * Buzan merkez görselde en az üç renk ister; üçten az renk varsa en geniş boşluğa
+ * henüz hiçbir dalın kullanmadığı bir renk eklenir.
+ */
+export function ringSegments(layout: Map<number, NodeLayout>, palette: string[]): { color: string; path: string }[] {
+  const root = [...layout.values()].find((l) => l.depth === 0)?.start;
+  if (!root) return [];
+  const TURN = 2 * Math.PI;
+
+  const marks: { angle: number; color: string }[] = [];
+  for (const l of layout.values()) {
+    if (l.depth !== 1 || !l.from) continue;
+    const angle = (Math.atan2(l.from.y - root.y, l.from.x - root.x) + TURN) % TURN;
+    marks.push({ angle, color: l.node.color });
   }
-  return uniq;
+  marks.sort((a, b) => a.angle - b.angle);
+
+  /** i. işaretten bir sonrakine kadar olan açı. */
+  const gapAfter = (i: number) =>
+    i + 1 < marks.length ? marks[i + 1].angle - marks[i].angle : marks[0].angle + TURN - marks[i].angle;
+
+  for (const color of palette) {
+    const used = new Set(marks.map((m) => m.color));
+    if (used.size >= 3) break;
+    if (used.has(color)) continue;
+    if (marks.length === 0) {
+      marks.push({ angle: 0, color });
+      continue;
+    }
+    let widest = 0;
+    for (let i = 1; i < marks.length; i++) if (gapAfter(i) > gapAfter(widest)) widest = i;
+    marks.push({ angle: (marks[widest].angle + gapAfter(widest) / 2) % TURN, color });
+    marks.sort((a, b) => a.angle - b.angle);
+  }
+
+  const at = (angle: number) => `${f1(root.x + Math.cos(angle) * ROOT_R)} ${f1(root.y + Math.sin(angle) * ROOT_R)}`;
+  return marks.map((m, i) => {
+    const before = gapAfter((i + marks.length - 1) % marks.length) / 2;
+    const after = gapAfter(i) / 2;
+    const large = before + after > Math.PI ? 1 : 0;
+    return { color: m.color, path: `M${at(m.angle - before)} A${ROOT_R} ${ROOT_R} 0 ${large} 1 ${at(m.angle + after)}` };
+  });
 }

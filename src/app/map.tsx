@@ -11,11 +11,11 @@ import { useTaskEditor } from '../hooks/useTaskEditor';
 import { startOfWeek, toKey, weekKeys } from '../lib/dates';
 import {
   branchPath,
-  centralColors,
   labelCenter,
   layoutMap,
   linkShape,
   placeChild,
+  ringSegments,
   ROOT_R,
   TASK_FONT,
   taskLeaves,
@@ -233,8 +233,7 @@ export default function MapScreen() {
 
   const rootL = root ? layout.get(root.id) : undefined;
   const branches = [...layout.values()].filter((l) => l.depth > 0);
-  const ring = centralColors(branches.filter((l) => l.depth === 1).map((l) => l.node.color), NODE_COLORS);
-  const circ = 2 * Math.PI * ROOT_R;
+  const ring = ringSegments(layout, NODE_COLORS);
 
   const linked = selected ? tasks.filter((t) => t.nodeId !== null && subtreeIds(selected.node.id, nodes).has(t.nodeId)) : [];
   const selProgress = selected ? progressOf(selected.node.id) : null;
@@ -294,18 +293,8 @@ export default function MapScreen() {
             {rootL && (
               <G>
                 <Circle cx={rootL.start.x} cy={rootL.start.y} r={ROOT_R} fill="#fff" />
-                {ring.map((c, i) => (
-                  <Circle
-                    key={c}
-                    cx={rootL.start.x}
-                    cy={rootL.start.y}
-                    r={ROOT_R}
-                    stroke={c}
-                    strokeWidth={7}
-                    fill="none"
-                    strokeDasharray={`${circ / ring.length} ${circ}`}
-                    strokeDashoffset={-(i * circ) / ring.length}
-                  />
+                {ring.map((r, i) => (
+                  <Path key={i} d={r.path} stroke={r.color} strokeWidth={7} fill="none" />
                 ))}
               </G>
             )}

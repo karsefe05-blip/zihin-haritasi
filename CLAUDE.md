@@ -38,7 +38,7 @@ Bu uygulama Efe'nin **okul projesi**. Resmi başlık: **"Zihin Haritası Tabanl�
 - Tekrarlayan görevler (tek sefer / her gün / haftanın seçili günleri), görev ile dal bağlantısı
 - Görev düzenleme ve silme
 - Hatırlatıcı bildirimleri (`src/lib/notifications.ts`): önümüzdeki 7 gün için her gün ayrı bildirim kurulur; görev tamamlanınca o günün bildirimi silinir. Telefonda henüz tam test edilmedi
-- **Buzan'a göre harita** (`src/app/map.tsx`, geometri `src/lib/mindmap.ts`): merkezde simge + çok renkli halka, kalından inceye kıvrımlı dallar, kelime çizginin üstünde ve çizgi kelime kadar uzun, her ana dal kendi rengi, derinliğe göre küçülen yazı, dal simgeleri, dallar arası çağrışım okları, tek anahtar kelime uyarısı. Çizgi dalın haftalık ilerlemesi kadar dolar; haritada yüzde yazısı bilerek yok (Efe kaldırttı), sayı dala dokununca panelde yazar
+- **Buzan'a göre harita** (`src/app/map.tsx`, geometri `src/lib/mindmap.ts`): merkezde simge + çok renkli halka (halka her ana dalın çıktığı yerde o dalın renginde, `ringSegments`), kalından inceye kıvrımlı dallar, kelime çizginin üstünde ve çizgi kelime kadar uzun, her ana dal kendi rengi, derinliğe göre küçülen yazı, dal simgeleri, dallar arası çağrışım okları, tek anahtar kelime uyarısı. Çizgi dalın haftalık ilerlemesi kadar dolar; haritada yüzde yazısı bilerek yok (Efe kaldırttı), sayı dala dokununca panelde yazar
 - Haritada kaydırma, iki parmakla yakınlaştırma, "Sığdır" düğmesi
 - Görevler haritada en ince uç dallar olarak görünür (`taskLeaves`): ○ bugün yapılacak, ✓ yapıldı, · bugün günü değil. Dokununca bugünkü görev tamamlanır, basılı tutunca düzenlenir; "Görevler" düğmesi gizler. Geçmiş haftalardaki tek seferlik görevler haritada gösterilmez
 
